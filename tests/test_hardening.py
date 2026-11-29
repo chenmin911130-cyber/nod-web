@@ -5,6 +5,7 @@ import time
 import unittest
 from collections import deque
 from unittest import mock
+from urllib.parse import parse_qs, urlparse
 
 from starlette.testclient import TestClient
 
@@ -34,7 +35,16 @@ from server.app import (
     speaker_from_turn,
     split_code_switched,
 )
+from server.lang import _STT_AUTO_LANGS, _TRANSLATE_LANGS
 from server.settings import DAILY_STT_SECONDS
+
+
+def ws_language_codes(url: str) -> list[str]:
+    """Decode the streaming ``language_codes`` query value (a JSON list)."""
+    values = parse_qs(urlparse(url).query).get("language_codes")
+    assert values, url
+    assert len(values) == 1, values
+    return json.loads(values[0])
 
 
 def judge_reply(verdict: str = "ready", question=None):
@@ -104,15 +114,31 @@ class TranscriptKeepTests(unittest.TestCase):
         self.assertTrue(parts[0].startswith("It's a little surprise"))
         self.assertTrue(parts[1].startswith("对"))
 
-    def test_auto_omits_language_codes(self):
+    def test_auto_sends_meeting_language_codes_list(self):
         url = assemblyai_ws_url({"stt": {}})
-        self.assertNotIn("language_codes=", url)
+        self.assertEqual(ws_language_codes(url), list(_STT_AUTO_LANGS))
+        self.assertIn("language_detection=true", url)
         self.assertIn("prompt=", url)
+        # Never a bare string that could pin the session to one language.
+        self.assertNotIn("language_codes=en&", url)
+        self.assertNotIn("language_codes=en,", url)
 
-    def test_locked_language_still_sent(self):
+    def test_auto_uses_cfg_auto_langs(self):
+        url = assemblyai_ws_url({"stt": {"auto_langs": ["en", "zh", "ja"]}})
+        self.assertEqual(ws_language_codes(url), ["en", "zh", "ja"])
+        self.assertIn("language_detection=true", url)
+
+    def test_translate_auto_uses_translate_language_codes(self):
+        url = assemblyai_ws_url({"stt": {"auto_langs": list(_TRANSLATE_LANGS)}})
+        self.assertEqual(ws_language_codes(url), list(_TRANSLATE_LANGS))
+        for code in ("en", "zh", "ja", "es", "fr", "de", "it", "pt"):
+            self.assertIn(code, ws_language_codes(url))
+        self.assertIn("language_detection=true", url)
+
+    def test_locked_language_sent_as_single_element_list(self):
         url = assemblyai_ws_url({"stt": {"language": "zh"}})
-        self.assertIn("language_codes=zh", url)
-        self.assertNotIn("language_codes=en", url)
+        self.assertEqual(ws_language_codes(url), ["zh"])
+        self.assertNotIn("language_detection=true", url)
 
     def test_streaming_uses_pro_model_and_keyterms(self):
         self.assertEqual(ASSEMBLYAI_MODEL, "universal-3-5-pro")
