@@ -722,6 +722,15 @@ def watch_copy_pages(text: str, cap: int = WATCH_COPY_PAGE_MAX) -> list[str]:
     return pages
 
 
+def _language_codes_json(codes: Any) -> str:
+    """Official streaming encoding: a JSON list, never a bare string.
+
+    ``language_codes=en,zh,ja`` or ``language_codes=zh`` can pin the session
+    to one language, so every value (auto or locked) is sent bracketed.
+    """
+    return json.dumps([str(c) for c in codes], separators=(",", ":"))
+
+
 def assemblyai_ws_url(cfg: dict[str, Any]) -> str:
     stt = cfg.get("stt") or {}
     silence = str(stt.get("max_turn_silence") or "1600")
@@ -736,11 +745,15 @@ def assemblyai_ws_url(cfg: dict[str, Any]) -> str:
     ]
     lang = _normalize_any_lang(stt.get("language"))
     if lang:
-        params.append(("language_codes", lang))
+        params.append(("language_codes", _language_codes_json([lang])))
     else:
-        # No locked language: make AssemblyAI detect and report the language on
-        # every turn, so heard_lang_from_turn has a real tag instead of a
-        # glyph-guessed "en" for Spanish/Italian/French/German/Portuguese.
+        # No locked language: steer with the cfg's auto list (Meeting / Q&A use
+        # en/zh/ja, Translate uses _TRANSLATE_LANGS) instead of pinning one
+        # language. language_detection only reports; it coexists with the list.
+        codes = [c for c in (stt.get("auto_langs") or _STT_AUTO_LANGS) if isinstance(c, str)]
+        if not codes:
+            codes = list(_STT_AUTO_LANGS)
+        params.append(("language_codes", _language_codes_json(codes)))
         params.append(("language_detection", "true"))
     params.append(("prompt", _stt_prompt(cfg)))
     keyterms = _stt_keyterms(cfg)
