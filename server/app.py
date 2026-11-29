@@ -293,7 +293,7 @@ GUARD_Q_WORDS = (
 # vocabulary in mixed zh-en. Profile, context and stt.vocabulary still append
 # after this list (deduped, capped at 100).
 _STT_BOOST_FIXED = [
-    "麦克风", "转写", "会话", "冷启动", "热启动", "重连", "限额", "听写",
+    "麦克风", "转写", "会话", "冷启动", "热启动", "重连", "限额", "听写", "模拟器",
     "workbench", "NodPilot", "语音识别", "实时转写", "说话人", "speaker labels",
     "会议纪要", "翻译", "中英混说", "code-switch", "字幕", "音频", "录音",
     "会话恢复", "断线重连", "冷启动恢复", "网络重连", "限额提示", "转写结果",

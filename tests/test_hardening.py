@@ -219,6 +219,16 @@ class TranscriptKeepTests(unittest.TestCase):
         for tok in ("引流", "站外引流", "联盟营销", "承接", "成交", "红人"):
             self.assertNotIn(tok, terms)
 
+    def test_dictation_and_simulator_keyterms_present(self):
+        terms = _stt_keyterms({})
+        for tok in ("听写", "模拟器", "转写", "重连", "NodPilot"):
+            self.assertIn(tok, terms)
+        oversize = _stt_keyterms({
+            "profile": {"resume_summary": " ".join(f"Extra{i}" for i in range(150))},
+            "stt": {"vocabulary": [f"V{i}" for i in range(150)]},
+        })
+        self.assertLessEqual(len(oversize), 100)
+
     def test_keyterms_still_capped_at_100(self):
         terms = _stt_keyterms({
             "profile": {"resume_summary": " ".join(f"Extra{i}" for i in range(150))},
