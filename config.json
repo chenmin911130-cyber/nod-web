@@ -18,12 +18,14 @@
     "language": null,
     "ignore_mic_in_auto": false,
     "vocabulary": [
-      "OOP",
-      "React",
-      "TypeScript",
-      "SQL",
-      "Kubernetes",
-      "AssemblyAI"
+      "NodPilot",
+      "workbench",
+      "麦克风",
+      "转写",
+      "会话",
+      "冷启动",
+      "重连",
+      "限额"
     ],
     "debug": false
   },

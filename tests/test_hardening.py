@@ -169,14 +169,64 @@ class TranscriptKeepTests(unittest.TestCase):
     def test_chinese_commerce_keyterms_and_resume_tokens(self):
         from urllib.parse import unquote
 
-        terms = _stt_keyterms({
-            "profile": {"resume_summary": "熟悉亚马逊站外引流与联盟营销"},
-        })
-        for tok in ("引流", "熟悉", "影响", "站外", "联盟营销"):
-            self.assertIn(tok, terms)
+        # The old commerce/interview list is no longer the fixed core.
+        default_terms = _stt_keyterms({})
+        for tok in ("引流", "站外引流", "联盟营销", "承接", "成交", "红人"):
+            self.assertNotIn(tok, default_terms)
         url = unquote(assemblyai_ws_url({"stt": {}}))
-        self.assertIn("引流", url)
-        self.assertIn("熟悉", url)
+        self.assertNotIn("引流", url)
+        self.assertNotIn("联盟营销", url)
+        self.assertIn("麦克风", url)
+
+        # Profile extras still append their own tokens after the fixed core.
+        terms = _stt_keyterms({
+            "profile": {"resume_summary": "负责 Kauri 平台与语音网关, 熟悉 Hikari 部署"},
+        })
+        for tok in ("Kauri", "Hikari", "熟悉"):
+            self.assertIn(tok, terms)
+
+    def test_default_keyterms_are_nodpilot_domain(self):
+        terms = _stt_keyterms({})
+        for tok in ("麦克风", "转写", "会话", "冷启动", "重连", "限额", "kill-recovery"):
+            self.assertIn(tok, terms)
+        self.assertTrue("Auckland" in terms or "奥克兰" in terms)
+        for tok in ("引流", "站外引流", "联盟营销", "承接", "成交", "红人"):
+            self.assertNotIn(tok, terms)
+
+    def test_keyterms_still_capped_at_100(self):
+        terms = _stt_keyterms({
+            "profile": {"resume_summary": " ".join(f"Extra{i}" for i in range(150))},
+            "stt": {"vocabulary": [f"V{i}" for i in range(150)]},
+        })
+        self.assertLessEqual(len(terms), 100)
+
+    def test_meeting_prompt_is_product_meeting(self):
+        auto = _stt_prompt({"stt": {"listen_scene": "meeting"}})
+        self.assertIn("product sync meeting", auto)
+        self.assertIn("transcri", auto)
+        self.assertIn("Mandarin", auto)
+        self.assertIn("English", auto)
+        self.assertIn("Japanese", auto)
+        self.assertNotIn("short questions", auto)
+        self.assertNotIn("host asks", auto)
+        self.assertNotIn("guest gives", auto)
+        # The default (no scene) path is the same product-meeting shape.
+        default = _stt_prompt({"stt": {}})
+        self.assertIn("product sync meeting", default)
+        self.assertNotIn("short questions", default)
+
+    def test_meeting_prompt_locked_chinese_names_chinese(self):
+        prompt = _stt_prompt({"stt": {"listen_scene": "meeting", "language": "zh"}})
+        self.assertIn("Chinese", prompt)
+        self.assertIn("product sync meeting", prompt)
+        self.assertNotIn("short questions", prompt)
+
+    def test_interview_prompt_may_say_interview(self):
+        self.assertIn("job interview", _stt_prompt({"stt": {"listen_scene": "interview"}}))
+        self.assertIn(
+            "job interview",
+            _stt_prompt({"stt": {"listen_scene": "interview", "language": "en"}}),
+        )
 
     def test_meeting_enables_speaker_labels(self):
         url = assemblyai_ws_url({
