@@ -289,11 +289,16 @@ GUARD_Q_WORDS = (
     "能不能", "会不会", "會不會", "有没有", "有沒有", "可不可以",
     "なぜ", "どうして", "ですか", "ますか", "でしょうか", "教えて",
 )
+# Fixed core keyterms for the NodPilot listen workbench: product sync / meeting
+# vocabulary in mixed zh-en. Profile, context and stt.vocabulary still append
+# after this list (deduped, capped at 100).
 _STT_BOOST_FIXED = [
-    "Python", "C#", "ASP.NET", "SQL", "database", "API", "frontend", "backend",
-    "full-stack", "algorithm", "interview", "experience", "project",
-    "引流", "站外引流", "站外", "承接", "成交", "联盟营销", "红人", "影响", "熟悉",
-    "亚马逊", "Amazon", "affiliate", "PPC", "listing", "influencer",
+    "麦克风", "转写", "会话", "冷启动", "热启动", "重连", "限额", "听写",
+    "workbench", "NodPilot", "语音识别", "实时转写", "说话人", "speaker labels",
+    "会议纪要", "翻译", "中英混说", "code-switch", "字幕", "音频", "录音",
+    "会话恢复", "断线重连", "冷启动恢复", "网络重连", "限额提示", "转写结果",
+    "Auckland", "奥克兰", "kill-recovery", "listen", "transcript", "latency",
+    "reconnect", "session",
 ]
 
 
@@ -514,24 +519,24 @@ def _stt_prompt(cfg: dict[str, Any]) -> str:
     if lang:
         name = _LANG_NAMES.get(lang, lang)
         if scene == "lecture":
-            base = f"{name} lecture. One lecturer speaks most of the time; the audience asks short questions."
+            base = f"{name} lecture. One lecturer speaks most of the time; the class adds occasional comments."
         elif scene == "interview":
             base = f"{name} job interview. Interviewer and candidate take turns."
         elif scene == "meeting":
             base = (
-                f"{name} two-speaker conversation. The host asks short questions. "
-                "The guest gives longer answers."
+                f"{name} product sync meeting. People discuss features and transcribe "
+                "their conversation together."
             )
         else:
-            base = f"{name} conversation."
+            base = f"{name} product sync meeting."
     elif scene == "lecture":
-        base = "Mandarin, English, and Japanese lecture. One lecturer speaks most of the time; the audience asks short questions. People switch languages mid-sentence."
+        base = "Mandarin, English, and Japanese lecture. One lecturer speaks most of the time; the class adds occasional comments. People switch languages mid-sentence."
     elif scene == "interview":
         base = "Mandarin, English, and Japanese job interview. Interviewer and candidate take turns."
     else:
         base = (
-            "Mandarin, English, and Japanese two-speaker conversation. "
-            "The host asks short questions. The guest gives longer answers. People switch languages mid-sentence."
+            "Mandarin, English, and Japanese product sync meeting. People discuss "
+            "features, transcribe a conversation, and may switch languages mid-sentence."
         )
     extra = _stt_context_prompt([str(stt.get("context_prompt") or "")])
     if extra:
