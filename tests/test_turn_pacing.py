@@ -23,7 +23,7 @@ from tests.test_stt_terminate import _connected_ws
 
 
 CFG = {"min_ms": 3000, "gap_ms": 350, "max_ms": 8000, "stall_ms": 700}
-MEETING_CFG = {"min_ms": 4500, "gap_ms": 400, "max_ms": 14000, "stall_ms": 700}
+MEETING_CFG = {"min_ms": 4500, "gap_ms": 400, "max_ms": 14000, "stall_ms": 0}
 
 
 def _words(open_ms: int, gap_ms: int) -> list[dict]:
@@ -143,6 +143,13 @@ class TimerCutDecisionTests(unittest.TestCase):
         cfg = {**CFG, "stall_ms": 0}
         self.assertEqual(cut_decision_timer(3100, 900, cfg, False), "none")
         self.assertEqual(cut_decision_timer(8100, 0, cfg, False), "max")
+
+    def test_meeting_default_stall_off_only_max(self):
+        meeting = {"min_ms": 4500, "gap_ms": 400, "max_ms": 14000, "stall_ms": 0}
+        self.assertEqual(cut_decision_timer(8000, 700, meeting, False), "none")
+        rollback = {**meeting, "stall_ms": 700}
+        self.assertEqual(cut_decision_timer(8000, 700, rollback, False), "stall")
+        self.assertEqual(cut_decision_timer(14100, 0, meeting, False), "max")
 
 
 class CloudListenerPacingTests(unittest.TestCase):
@@ -786,7 +793,7 @@ class SttCfgPacingTests(unittest.TestCase):
         mt = sess._stt_cfg()["stt"]
         self.assertEqual(mt["turn_pacing"], MEETING_CFG)
         self.assertTrue(mt.get("speaker_labels"))
-        self.assertEqual(mt.get("max_turn_silence"), "1200")
+        self.assertEqual(mt.get("max_turn_silence"), "2000")
 
     def test_meeting_has_meeting_pacing(self):
         sess = _translate_session()
@@ -794,8 +801,9 @@ class SttCfgPacingTests(unittest.TestCase):
         mt = sess._stt_cfg()["stt"]
         self.assertEqual(
             mt["turn_pacing"],
-            {"min_ms": 4500, "gap_ms": 400, "max_ms": 14000, "stall_ms": 700},
+            {"min_ms": 4500, "gap_ms": 400, "max_ms": 14000, "stall_ms": 0},
         )
+        self.assertEqual(mt.get("max_turn_silence"), "2000")
 
     def test_translate_pacing_unchanged(self):
         sess = _translate_session()
@@ -847,6 +855,7 @@ class MeetingPacingEnvTests(unittest.TestCase):
         with mock.patch.dict("os.environ", {"NOD_MT_CUT_MIN_MS": "nope"}):
             cfg_bad = meeting_turn_pacing_from_env()
         self.assertEqual(cfg_bad["min_ms"], 4500)
+        self.assertEqual(cfg_bad["stall_ms"], 0)
         with mock.patch.dict("os.environ", {}, clear=False):
             tr = turn_pacing_from_env()
         self.assertEqual(tr["min_ms"], 3000)
@@ -859,6 +868,7 @@ class MeetingListenerPacingTests(unittest.TestCase):
             "type": "Turn",
             "end_of_turn": False,
             "transcript": "hello there",
+            "turn_order": 1,
             "words": words,
         })
 
@@ -871,30 +881,36 @@ class MeetingListenerPacingTests(unittest.TestCase):
             on_error=None,
         )
 
-    def test_meeting_listener_cuts_on_pause_after_min(self):
+    def test_meeting_listener_no_cut_on_pause_after_min(self):
         lst = self._listener()
         ws = _connected_ws()
         lst._ws = ws
         lst._on_message(None, self._partial(4600, 450))
-        self.assertTrue(lst._force_pending)
+        # Neither the words-gap path nor the 700 ms stall timer may cut.
+        self.assertFalse(lst._force_pending)
+        lst._clock = lambda: 1000.0
+        lst._turn_open_mono = 1000.0 - 4.6
+        lst._partial_changed_mono = 1000.0 - 0.7
+        lst._maybe_queue_translate_cut_timer()
+        self.assertFalse(lst._force_pending)
         lst._flush_force_endpoint()
         texts = [
-            json.loads(c[0][0])
-            for c in ws.send.call_args_list
+            c for c in ws.send.call_args_list
             if c[0] and isinstance(c[0][0], str)
         ]
-        self.assertIn({"type": "ForceEndpoint"}, texts)
-        lst2 = self._listener()
-        ws2 = _connected_ws()
-        lst2._ws = ws2
-        lst2._on_message(None, self._partial(4000, 450))
-        self.assertFalse(lst2._force_pending)
-        lst2._flush_force_endpoint()
-        texts2 = [
-            c for c in ws2.send.call_args_list
-            if c[0] and isinstance(c[0][0], str)
-        ]
-        self.assertEqual(texts2, [])
+        self.assertEqual(texts, [])
+
+    def test_meeting_listener_stall_rollback_cuts(self):
+        lst = CloudListener(
+            api_key="test-key",
+            cfg={"stt": {"turn_pacing": {**MEETING_CFG, "stall_ms": 700}}},
+            on_final=lambda *a: None,
+            on_partial=lambda *a: None,
+            on_error=None,
+        )
+        lst._ws = _connected_ws()
+        lst._on_message(None, self._partial(4600, 450))
+        self.assertTrue(lst._force_pending)
 
     def test_meeting_listener_hard_cut_at_max(self):
         lst = self._listener()

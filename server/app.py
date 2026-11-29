@@ -4160,7 +4160,7 @@ class Session:
             scene = "meeting"
         stt["listen_scene"] = scene
         if self._workspace == "meeting":
-            stt["max_turn_silence"] = "1200"
+            stt["max_turn_silence"] = "2000"
             stt["speaker_labels"] = True
             stt["turn_pacing"] = meeting_turn_pacing_from_env()
             if not stt.get("speakers_expected"):

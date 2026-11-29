@@ -33,7 +33,9 @@ def turn_pacing_from_env() -> dict[str, int]:
 _MT_DEFAULT_MIN_MS = 4500
 _MT_DEFAULT_GAP_MS = 400
 _MT_DEFAULT_MAX_MS = 14000
-_MT_DEFAULT_STALL_MS = 700
+# Forced cuts (pause + stall) are off by default; a turn only ForceEndpoints
+# at max_ms. Set NOD_MT_CUT_STALL_MS=700 to restore the old pause/stall cuts.
+_MT_DEFAULT_STALL_MS = 0
 
 
 def meeting_turn_pacing_from_env() -> dict[str, int]:
@@ -50,7 +52,12 @@ def carry_max_ms_from_env() -> int:
 
 
 def cut_decision(words: list[dict], cfg: dict, force_inflight: bool) -> str:
-    """Return 'none' | 'pause' | 'max' for a Translate partial."""
+    """Return 'none' | 'pause' | 'max' for a Translate partial.
+
+    A pause cut requires forced cutting to be enabled (``stall_ms > 0``) so
+    meeting pacing can turn every pause cut off with a single default while
+    Translate keeps its 700 ms stall.
+    """
     if force_inflight:
         return "none"
     open_ms, gap_ms = word_span_ms(words)
@@ -59,9 +66,10 @@ def cut_decision(words: list[dict], cfg: dict, force_inflight: bool) -> str:
     min_ms = int((cfg or {}).get("min_ms", _DEFAULT_MIN_MS))
     need_gap = int((cfg or {}).get("gap_ms", _DEFAULT_GAP_MS))
     max_ms = int((cfg or {}).get("max_ms", _DEFAULT_MAX_MS))
+    stall_ms = int((cfg or {}).get("stall_ms", _DEFAULT_STALL_MS))
     if open_ms >= max_ms:
         return "max"
-    if open_ms >= min_ms and gap_ms >= need_gap:
+    if stall_ms > 0 and open_ms >= min_ms and gap_ms >= need_gap:
         return "pause"
     return "none"
 
