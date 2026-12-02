@@ -5,7 +5,23 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
+import httpx
+
 from server import ollama_llm
+
+
+def _chunk(text=None, usage=None):
+    choices = []
+    if text is not None:
+        choices = [
+            SimpleNamespace(
+                delta=SimpleNamespace(content=text, reasoning_content=None)
+            )
+        ]
+    usage_obj = None
+    if usage is not None:
+        usage_obj = SimpleNamespace(prompt_tokens=usage[0], completion_tokens=usage[1])
+    return SimpleNamespace(choices=choices, usage=usage_obj)
 
 
 class _FakeResponse:
@@ -126,11 +142,16 @@ class OllamaWebToolsTests(unittest.TestCase):
         data = json.loads(out)
         self.assertEqual(data.get("error"), "tool_not_available")
 
-    def test_completion_message_text_uses_reasoning_when_content_empty(self):
-        msg = SimpleNamespace(content="", reasoning_content='{"verdict":"ready"}')
+    def test_completion_message_text_never_uses_reasoning(self):
+        msg = SimpleNamespace(
+            content="", reasoning_content='{"verdict":"ready"}', reasoning="thinking"
+        )
+        self.assertEqual(ollama_llm.completion_message_text(msg), "")
         self.assertEqual(
-            ollama_llm.completion_message_text(msg),
-            '{"verdict":"ready"}',
+            ollama_llm.completion_message_text(
+                SimpleNamespace(content="  answer  ", reasoning_content="secret")
+            ),
+            "answer",
         )
 
     def test_web_search_defaults_to_three_results(self):
@@ -191,6 +212,85 @@ class OllamaWebToolsTests(unittest.TestCase):
         # Fallback path uses the original kwargs without the Ollama-only flag.
         self.assertIsNotNone(pipe.client.chat.completions.create.call_args)
         self.assertNotIn("ollama_web_tools", pipe.client.chat.completions.create.call_args.kwargs)
+
+    def _web_stream(self, inner, *, tool_usage=None, fallback_chunks=None):
+        fallback = mock.Mock(return_value=iter(fallback_chunks or []))
+        client = mock.Mock()
+        res = mock.Mock()
+        with mock.patch(
+            "server.ollama_llm._ollama_web_tool_phase",
+            return_value=([], None, tool_usage),
+        ), mock.patch(
+            "server.ollama_llm._ollama_open_sse_stream",
+            return_value=(client, res, iter(inner)),
+        ):
+            stream = ollama_llm._OllamaWebToolsStream({}, 5.0, fallback)
+            stream._start()
+            return stream, fallback
+
+    def test_web_tool_stream_falls_back_when_final_stream_empty(self):
+        stream, fallback = self._web_stream(
+            [], fallback_chunks=[_chunk("from fallback")]
+        )
+        out = list(stream)
+        self.assertEqual([c.choices[0].delta.content for c in out], ["from fallback"])
+        fallback.assert_called_once()
+
+    def test_web_tool_stream_falls_back_on_read_timeout_before_first_token(self):
+        def inner():
+            raise httpx.ReadTimeout("slow")
+            yield
+
+        stream, fallback = self._web_stream(inner(), fallback_chunks=[_chunk("fallback")])
+        out = list(stream)
+        self.assertEqual([c.choices[0].delta.content for c in out], ["fallback"])
+        fallback.assert_called_once()
+
+    def test_web_tool_stream_error_after_first_token_propagates_without_fallback(self):
+        def inner():
+            yield _chunk("first")
+            raise httpx.ReadError("dropped")
+
+        stream, fallback = self._web_stream(inner(), fallback_chunks=[_chunk("fallback")])
+        self.assertEqual(next(stream).choices[0].delta.content, "first")
+        with self.assertRaises(httpx.ReadError):
+            next(stream)
+        fallback.assert_not_called()
+
+    def test_web_tool_stream_fallback_is_called_at_most_once(self):
+        def fallback_inner():
+            raise ValueError("fallback failed")
+            yield
+
+        stream, fallback = self._web_stream([])
+        fallback.return_value = iter(fallback_inner())
+        with self.assertRaises(ValueError):
+            list(stream)
+        fallback.assert_called_once()
+
+    def test_tool_round_usage_is_added_to_final_usage_chunk(self):
+        stream, _fallback = self._web_stream(
+            [_chunk("answer"), _chunk(usage=(5, 6))], tool_usage=(2, 3)
+        )
+        out = list(stream)
+        usage = out[-1].usage
+        self.assertEqual((usage.prompt_tokens, usage.completion_tokens), (7, 9))
+        self.assertEqual(len(out), 2)
+
+    def test_tool_round_usage_gets_a_synthetic_chunk_when_final_has_none(self):
+        stream, _fallback = self._web_stream([_chunk("answer")], tool_usage=(2, 3))
+        out = list(stream)
+        self.assertEqual(len(out), 2)
+        self.assertEqual(out[-1].choices, [])
+        usage = out[-1].usage
+        self.assertEqual((usage.prompt_tokens, usage.completion_tokens), (2, 3))
+
+    def test_no_tool_round_leaves_final_usage_unchanged(self):
+        stream, _fallback = self._web_stream([_chunk(usage=(5, 6))], tool_usage=None)
+        out = list(stream)
+        self.assertEqual(len(out), 1)
+        usage = out[0].usage
+        self.assertEqual((usage.prompt_tokens, usage.completion_tokens), (5, 6))
 
 
 if __name__ == "__main__":

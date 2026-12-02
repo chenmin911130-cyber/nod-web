@@ -9,6 +9,7 @@ from server.plain_text import (
     PLAIN_TEXT_NOTES_RULE,
     PLAIN_TEXT_OUTPUT_RULE,
     PLAIN_TEXT_TRANSLATE_RULE,
+    TRANSLATE_FAITHFUL_RULE,
     PlainTextSanitizer,
     sanitize_plain_text,
 )
@@ -270,6 +271,8 @@ class PromptIncludesPlainTextRuleTests(unittest.TestCase):
             "notes",
         )[0]["content"]
         self.assertIn(PLAIN_TEXT_TRANSLATE_RULE, translate)
+        self.assertIn(TRANSLATE_FAITHFUL_RULE, translate)
+        self.assertIn("往后翻", translate)
         self.assertIn("Output ONLY the translation", translate)
         self.assertNotIn(PLAIN_TEXT_OUTPUT_RULE, translate)
         self.assertIn(PLAIN_TEXT_NOTES_RULE, notes)
@@ -359,14 +362,17 @@ class ProcessTextStripsMarkdownTests(unittest.TestCase):
         self.assertIn("# comment at column 0", streamed)
         self.assertEqual(pipe._qa_history[-1]["a"], streamed)
 
-    def test_notes_json_is_not_rewritten(self):
+    def test_notes_json_is_normalized_not_sanitized(self):
         events: list[dict] = []
         pipe = self._pipeline(events)
         raw = '{"summary": "hello **world**"}'
         with mock.patch("server.app.chat_completions_with_ollama_fallback", return_value=self._chunks([raw])):
             pipe.process_text("[NOD_NOTES:auto]\nWrite structured notes\nTalk", "notes")
-        streamed = "".join(e.get("text") or "" for e in events if e.get("type") == "chunk")
-        self.assertEqual(streamed, raw)
+        chunks = [e.get("text") or "" for e in events if e.get("type") == "chunk"]
+        self.assertEqual(len(chunks), 1)
+        parsed = __import__("json").loads(chunks[0])
+        self.assertEqual(parsed["summary"], "hello **world**")
+        self.assertEqual(parsed["takeaways"], [])
 
 
 if __name__ == "__main__":

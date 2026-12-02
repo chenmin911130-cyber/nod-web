@@ -18,7 +18,10 @@ DEFAULT_OLLAMA_MODEL = "deepseek-v4.1-flash"
 
 OLLAMA_CONNECT_TIMEOUT_S = 2.5
 OLLAMA_NON_STREAM_TIMEOUT_S = 6.0
-OLLAMA_STREAM_TRANSLATE_READ_S = 12.0
+# Real translate TTFT (n=50 each, two runs): p50 1.24-1.37 s / p95 2.06-2.07 s /
+# max 2.38 s and 3.16 s; 5 s is ~1.6x the worst observed, so a stalled Ollama
+# reaches the DeepSeek fallback in 5 s instead of 12 s.
+OLLAMA_STREAM_TRANSLATE_READ_S = 5.0
 OLLAMA_STREAM_DEFAULT_READ_S = 25.0
 
 OLLAMA_WEB_SEARCH_URL = "https://ollama.com/api/web_search"
@@ -108,6 +111,18 @@ def _ns_usage(data: dict[str, Any] | None) -> Any | None:
     )
 
 
+def _usage_pair(data: object) -> tuple[int, int] | None:
+    if not isinstance(data, dict):
+        return None
+    inp, out = data.get("prompt_tokens"), data.get("completion_tokens")
+    if inp is None or out is None:
+        return None
+    try:
+        return int(inp), int(out)
+    except (TypeError, ValueError):
+        return None
+
+
 def _ns_tool_call(data: dict[str, Any]) -> Any:
     fn = data.get("function") if isinstance(data.get("function"), dict) else {}
     return SimpleNamespace(
@@ -141,6 +156,7 @@ def _ns_choice(data: dict[str, Any]) -> Any:
             reasoning_content=delta.get("reasoning_content"),
         ),
         message=_ns_message(data.get("message")),
+        finish_reason=data.get("finish_reason"),
     )
 
 
@@ -159,17 +175,10 @@ def _chunk_has_content_token(chunk: Any) -> bool:
 
 
 def completion_message_text(message: Any) -> str:
-    """Text from a chat completion message (content, then reasoning fields)."""
+    """Visible text from a chat completion message (content only)."""
     if message is None:
         return ""
-    content = (getattr(message, "content", None) or "").strip()
-    if content:
-        return content
-    for attr in ("reasoning_content", "reasoning"):
-        piece = getattr(message, attr, None)
-        if isinstance(piece, str) and piece.strip():
-            return piece.strip()
-    return ""
+    return (getattr(message, "content", None) or "").strip()
 
 
 def _completion_text(resp: Any) -> str:
@@ -273,15 +282,28 @@ def _inject_web_tools_system_hint(messages: list[Any]) -> None:
 
 def _ollama_web_tool_phase(
     payload: dict[str, Any], ollama_timeout: float
-) -> tuple[list[Any], dict[str, Any] | None]:
-    """At most one web_search round. Returns (messages, body) when the model answered without tools."""
+) -> tuple[list[Any], dict[str, Any] | None, tuple[int, int] | None]:
+    """At most one web_search round.
+
+    Returns ``(messages, body, usage)`` where ``body`` is set when the model answered
+    without tools, and ``usage`` sums every tool-round call that reported tokens.
+    """
     messages: list[Any] = list(payload.get("messages") or [])
     _inject_web_tools_system_hint(messages)
     base_payload = {k: v for k, v in payload.items() if k not in ("messages", "stream")}
     base_payload["stream"] = False
     base_payload["tools"] = OLLAMA_WEB_TOOL_DEFINITIONS
 
+    total_in = 0
+    total_out = 0
+    saw_usage = False
+
     body = _ollama_chat_once({**base_payload, "messages": messages}, ollama_timeout)
+    got = _usage_pair(body.get("usage"))
+    if got is not None:
+        total_in += got[0]
+        total_out += got[1]
+        saw_usage = True
     choice0 = (body.get("choices") or [{}])[0]
     message = choice0.get("message") if isinstance(choice0.get("message"), dict) else {}
     if _message_has_tool_calls(message):
@@ -302,10 +324,12 @@ def _ollama_web_tool_phase(
                     "content": result,
                 }
             )
-        return messages, None
+        usage = (total_in, total_out) if saw_usage else None
+        return messages, None, usage
+    usage = (total_in, total_out) if saw_usage else None
     if _completion_text(_parse_completion_body(body)):
-        return messages, body
-    return messages, None
+        return messages, body, usage
+    return messages, None, usage
 
 
 def _ollama_open_sse_stream(
@@ -348,7 +372,7 @@ def _ollama_open_sse_stream(
 
 def _ollama_chat_with_web_tools(payload: dict[str, Any], ollama_timeout: float) -> Any:
     """Non-stream chat: one optional web_search round, then a final completion."""
-    messages, early = _ollama_web_tool_phase(payload, ollama_timeout)
+    messages, early, _tool_usage = _ollama_web_tool_phase(payload, ollama_timeout)
     if early is not None:
         parsed = _parse_completion_body(early)
         if _completion_text(parsed):
@@ -393,6 +417,8 @@ def _iter_ollama_sse(
     *,
     saw_content: Callable[[], bool],
 ) -> Iterator[Any]:
+    saw_done = False
+    saw_finish = False
     try:
         for line in res.iter_lines():
             if not line:
@@ -404,6 +430,7 @@ def _iter_ollama_sse(
                 continue
             data = line[5:].strip()
             if data == "[DONE]":
+                saw_done = True
                 break
             try:
                 chunk = json.loads(data)
@@ -412,7 +439,14 @@ def _iter_ollama_sse(
                     raise ValueError("ollama malformed sse") from exc
                 continue
             if isinstance(chunk, dict):
-                yield _parse_completion_body(chunk)
+                parsed = _parse_completion_body(chunk)
+                for choice in parsed.choices:
+                    if getattr(choice, "finish_reason", None):
+                        saw_finish = True
+                yield parsed
+        if not saw_done and not saw_finish:
+            _log.warning("ollama stream ended without [DONE]")
+            raise ValueError("ollama stream truncated")
     finally:
         res.close()
 
@@ -431,10 +465,13 @@ class _OllamaWebToolsStream:
         self._fallback = fallback
         self._started = False
         self._using_fallback = False
+        self._saw_content = False
         self._inner: Iterator[Any] | None = None
         self._fallback_stream: Any = None
         self._hold_client: httpx.Client | None = None
         self._hold_response: httpx.Response | None = None
+        self._tool_usage: tuple[int, int] | None = None
+        self._usage_merged = False
         self._t0 = time.monotonic()
         self._ttft_ms: int | None = None
         self._done_logged = False
@@ -444,10 +481,16 @@ class _OllamaWebToolsStream:
             return
         self._started = True
         try:
-            messages, early = _ollama_web_tool_phase(self._payload, self._ollama_timeout)
+            messages, early, usage = _ollama_web_tool_phase(
+                self._payload, self._ollama_timeout
+            )
             if early is not None:
+                # This non-stream reply is the answer itself; its own usage chunk
+                # already carries the tokens, so do not add the tool phase again.
+                self._tool_usage = None
                 self._inner = iter(_immediate_answer_stream_chunks(early))
                 return
+            self._tool_usage = usage
             stream_payload = {
                 k: v
                 for k, v in self._payload.items()
@@ -458,10 +501,70 @@ class _OllamaWebToolsStream:
             self._hold_client = client
             self._hold_response = res
         except Exception as exc:
-            _log.info("ollama web tools stream fallback reason=%s", exc.__class__.__name__)
-            self._using_fallback = True
-            self._fallback_stream = self._fallback()
-            self._inner = iter(self._fallback_stream)
+            self._start_fallback(exc.__class__.__name__)
+
+    def _close_holds(self) -> None:
+        if self._hold_response is not None:
+            try:
+                self._hold_response.close()
+            except Exception:
+                pass
+            self._hold_response = None
+        if self._hold_client is not None:
+            try:
+                self._hold_client.close()
+            except Exception:
+                pass
+            self._hold_client = None
+
+    def _start_fallback(self, reason: str) -> None:
+        if self._using_fallback:
+            return
+        _log.info("ollama web tools stream fallback reason=%s", reason)
+        self._close_holds()
+        self._using_fallback = True
+        self._fallback_stream = self._fallback()
+        self._inner = iter(self._fallback_stream)
+
+    def _merge_tool_usage(self, chunk: Any) -> Any:
+        if self._tool_usage is None or self._usage_merged:
+            return chunk
+        usage = getattr(chunk, "usage", None)
+        if usage is None:
+            return chunk
+        if isinstance(usage, dict):
+            inp, out = usage.get("prompt_tokens"), usage.get("completion_tokens")
+            if inp is None or out is None:
+                return chunk
+            merged: Any = dict(usage)
+            merged["prompt_tokens"] = int(inp) + self._tool_usage[0]
+            merged["completion_tokens"] = int(out) + self._tool_usage[1]
+        else:
+            inp, out = getattr(usage, "prompt_tokens", None), getattr(usage, "completion_tokens", None)
+            if inp is None or out is None:
+                return chunk
+            merged = SimpleNamespace(
+                prompt_tokens=int(inp) + self._tool_usage[0],
+                completion_tokens=int(out) + self._tool_usage[1],
+            )
+        try:
+            chunk.usage = merged
+        except Exception:
+            return chunk
+        self._usage_merged = True
+        return chunk
+
+    def _synthetic_tool_usage_chunk(self) -> Any | None:
+        if self._tool_usage is None or self._usage_merged:
+            return None
+        self._usage_merged = True
+        return SimpleNamespace(
+            choices=[],
+            usage=SimpleNamespace(
+                prompt_tokens=self._tool_usage[0],
+                completion_tokens=self._tool_usage[1],
+            ),
+        )
 
     def __iter__(self) -> Iterator[Any]:
         return self
@@ -469,16 +572,29 @@ class _OllamaWebToolsStream:
     def __next__(self) -> Any:
         self._start()
         assert self._inner is not None
-        try:
-            chunk = next(self._inner)
-        except StopIteration:
-            self._log_done()
-            raise
-        if _chunk_has_content_token(chunk) and not self._using_fallback:
-            if self._ttft_ms is None:
-                self._ttft_ms = int((time.monotonic() - self._t0) * 1000)
-                _log.info("ollama ok stream=1 model=%s ttft_ms=%d", ollama_model(), self._ttft_ms)
-        return chunk
+        while True:
+            try:
+                chunk = next(self._inner)
+            except StopIteration:
+                if not self._using_fallback and not self._saw_content:
+                    self._start_fallback("empty_stream")
+                    continue
+                synthetic = self._synthetic_tool_usage_chunk()
+                self._log_done()
+                if synthetic is not None:
+                    return synthetic
+                raise
+            except Exception as exc:
+                if not self._using_fallback and not self._saw_content:
+                    self._start_fallback(exc.__class__.__name__)
+                    continue
+                raise
+            if _chunk_has_content_token(chunk):
+                if not self._saw_content and not self._using_fallback:
+                    self._ttft_ms = int((time.monotonic() - self._t0) * 1000)
+                    _log.info("ollama ok stream=1 model=%s ttft_ms=%d", ollama_model(), self._ttft_ms)
+                self._saw_content = True
+            return self._merge_tool_usage(chunk)
 
     def _log_done(self) -> None:
         if self._done_logged or self._using_fallback:
@@ -492,18 +608,7 @@ class _OllamaWebToolsStream:
         )
 
     def close(self) -> None:
-        if self._hold_response is not None:
-            try:
-                self._hold_response.close()
-            except Exception:
-                pass
-            self._hold_response = None
-        if self._hold_client is not None:
-            try:
-                self._hold_client.close()
-            except Exception:
-                pass
-            self._hold_client = None
+        self._close_holds()
         if self._fallback_stream is not None:
             try:
                 close = getattr(self._fallback_stream, "close", None)

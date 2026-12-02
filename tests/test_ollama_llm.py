@@ -338,6 +338,37 @@ class StreamTests(unittest.TestCase):
             next(stream)
         fallback.assert_not_called()
 
+    def test_stream_ending_without_done_or_finish_reason_is_truncated(self):
+        response = _FakeResponse(
+            200, lines=_lines(_chunk_body("partial"), done=False)
+        )
+        stream, fallback, _client = self._stream(response)
+        self.assertEqual(next(stream).choices[0].delta.content, "partial")
+        with self.assertLogs("nod.ollama", level="WARNING") as captured:
+            with self.assertRaisesRegex(ValueError, "ollama stream truncated"):
+                next(stream)
+        self.assertIn("ollama stream ended without [DONE]", "\n".join(captured.output))
+        fallback.assert_not_called()
+
+    def test_stream_with_finish_reason_is_complete_without_done_marker(self):
+        body = {
+            "choices": [
+                {
+                    "delta": {"content": "done"},
+                    "finish_reason": "stop",
+                }
+            ]
+        }
+        response = _FakeResponse(200, lines=[f"data: {json.dumps(body)}"])
+        stream, fallback, _client = self._stream(response)
+        self.assertEqual(
+            [c.choices[0].delta.content for c in stream], ["done"]
+        )
+        fallback.assert_not_called()
+
+    def test_translate_first_token_budget_is_five_seconds(self):
+        self.assertEqual(ollama_llm.OLLAMA_STREAM_TRANSLATE_READ_S, 5.0)
+
 
 class AppRoutingTests(unittest.TestCase):
     def _pipeline(self, events):

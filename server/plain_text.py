@@ -30,6 +30,12 @@ PLAIN_TEXT_TRANSLATE_RULE = (
     "emphasis, no # headings, no backticks. Output only the translation."
 )
 
+TRANSLATE_FAITHFUL_RULE = (
+    "Translate the WHOLE line faithfully; never shorten, summarize, or drop clauses. "
+    "Direction words must keep their meaning: 往后翻 / 向后翻 / 翻下一页 means advance to the NEXT page or slide (forward), "
+    "往前翻 / 翻回去 / 上一页 means go BACK to the previous one. Never swap them.\n"
+)
+
 PLAIN_TEXT_NOTES_RULE = (
     "Every JSON string value is plain text only: no markdown, no ** or * "
     "emphasis, no # headings, no backtick fences. Do not wrap the JSON "
