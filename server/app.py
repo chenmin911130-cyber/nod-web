@@ -167,8 +167,10 @@ VISION_MODEL = "deepseek-v4-flash-vision-exp"
 _STT_RUN_ID = uuid.uuid4().hex[:8]
 ASSEMBLYAI_WS = "wss://streaming.assemblyai.com/v3/ws"
 ASSEMBLYAI_API = "https://api.assemblyai.com"
-ASSEMBLYAI_MODEL = "universal-3-5-pro"
-ASSEMBLYAI_FILE_MODELS = ["universal-3-5-pro", "universal-2"]
+ASSEMBLYAI_MODEL = "assemblyai-stt-3-7-realtime"
+ASSEMBLYAI_FILE_MODELS = ["assemblyai-stt-3-7", "universal-2"]
+# Use the meeting / captions / notetaker realtime model above, never the
+# pricier voice-agent model `assemblyai-stt-3-7-realtime-agent`.
 # Official close: {"type": "Terminate"}. Dropping the socket does not stop
 # billing; unterminated sessions stay open and bill for up to 3 hours.
 ASSEMBLYAI_TERMINATE = {"type": "Terminate"}
@@ -859,7 +861,8 @@ def _terminate_assemblyai_session(ws, done: threading.Event | None = None) -> No
 
 
 def assemblyai_prerecorded_body(cfg: dict[str, Any], audio_url: str) -> dict[str, Any]:
-    """File STT: same Pro model as live, but the async API sees the whole clip."""
+    """File STT: `assemblyai-stt-3-7` then `universal-2`; live uses `assemblyai-stt-3-7-realtime`.
+    The async API sees the whole clip."""
     stt = cfg.get("stt") or {}
     body: dict[str, Any] = {
         "audio_url": audio_url,
