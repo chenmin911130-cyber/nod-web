@@ -19,6 +19,8 @@ cd web && npm install && npm run build && cd ..
 
 打开 http://127.0.0.1:9320
 
+生产镜像按 `requirements.lock` 安装（`pip install --require-hashes`）。改完 `requirements.txt` 后，用 `scripts/compile-requirements-lock.sh` 在 Python 3.12 下重新生成锁文件。
+
 iOS App（Capacitor 套现有网页，Apple Watch 表麦录音）见 **[ios/README.md](ios/README.md)**。必须在 Mac 上封装：`npm run cap:ios`。
 
 Android 调试包（手机功能与 iPhone 对齐，无手表）见 **[docs/android.md](docs/android.md)**：`npm run cap:android`。
