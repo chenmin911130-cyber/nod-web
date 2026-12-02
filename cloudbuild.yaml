@@ -1,0 +1,71 @@
+# NOTE: the live trigger `nod-web-main` currently runs INLINE build steps, not this
+# file. Adding this file changes nothing until Aria points the trigger at it.
+# This pipeline builds -> pushes -> smokes a local container -> deploys with
+# --no-traffic -> only then shifts traffic (--to-latest). A failed smoke stops the
+# build before the service template or traffic is touched.
+substitutions:
+  _REGION: australia-southeast1
+
+steps:
+  - id: build-base-image
+    name: gcr.io/cloud-builders/docker
+    args: ['build', '-f', 'Dockerfile', '-t', 'base-image', '.']
+
+  - id: build-runtime-image
+    name: gcr.io/cloud-builders/docker
+    entrypoint: bash
+    env:
+      - 'IMAGE=australia-southeast1-docker.pkg.dev/$PROJECT_ID/nod-web/web:$SHORT_SHA'
+    args:
+      - -ceu
+      - |
+        printf "FROM base-image\nRUN pip install --no-cache-dir psycopg2-binary==2.9.10\n" \
+          | docker build -t "$$IMAGE" -
+
+  - id: push-image
+    name: gcr.io/cloud-builders/docker
+    args:
+      - push
+      - 'australia-southeast1-docker.pkg.dev/$PROJECT_ID/nod-web/web:$SHORT_SHA'
+
+  # Smoke the exact image locally, before it becomes the service template.
+  # No production secrets are passed in; /ws runs on 127.0.0.1 (local scope).
+  - id: smoke-local-container
+    name: gcr.io/cloud-builders/docker
+    entrypoint: bash
+    env:
+      - 'IMAGE=australia-southeast1-docker.pkg.dev/$PROJECT_ID/nod-web/web:$SHORT_SHA'
+    args:
+      - -ceu
+      - |
+        cleanup() { docker rm -f nod-web-smoke >/dev/null 2>&1 || true; }
+        trap cleanup EXIT
+        docker run -d --name nod-web-smoke \
+          -e PORT=8080 -e DATA_DIR=/tmp/nod-smoke-data "$$IMAGE"
+        docker cp scripts/ws_smoke.py nod-web-smoke:/tmp/ws_smoke.py
+        docker exec nod-web-smoke python /tmp/ws_smoke.py
+
+  - id: deploy-no-traffic
+    name: gcr.io/cloud-builders/gcloud
+    args:
+      - run
+      - deploy
+      - nod-web
+      - '--image=australia-southeast1-docker.pkg.dev/$PROJECT_ID/nod-web/web:$SHORT_SHA'
+      - '--region=${_REGION}'
+      - '--no-traffic'
+      - '--tag=$SHORT_SHA'
+
+  # Only reached after the smoke passed. This also un-pins the current by-name pin.
+  - id: shift-traffic-to-latest
+    name: gcr.io/cloud-builders/gcloud
+    args:
+      - run
+      - services
+      - update-traffic
+      - nod-web
+      - '--to-latest'
+      - '--region=${_REGION}'
+
+options:
+  logging: CLOUD_LOGGING_ONLY

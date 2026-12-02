@@ -1437,6 +1437,21 @@ def _quota_copy(snap: dict) -> str:
     return "Usage limit reached — open Account"
 
 
+def _openai_timeout():
+    """Timeout for the OpenAI SDK clients.
+
+    openai 3.x validates ``timeout`` against its own ``httpx2`` package; passing
+    the separately pinned ``httpx.Timeout`` raises TypeError on httpx2 >= 2.17.
+    Return an ``httpx2.Timeout`` when it is importable (preserving the 10s
+    connect cap), otherwise a plain float, which both SDK stacks accept.
+    """
+    try:
+        import httpx2
+    except ImportError:
+        return 90.0
+    return httpx2.Timeout(90.0, connect=10.0, read=90.0)
+
+
 class Pipeline:
     def __init__(self, cfg: dict[str, Any], keys: dict[str, str], emit: Callable[[dict], None]):
         self.cfg = cfg
@@ -1487,7 +1502,7 @@ class Pipeline:
         # Without an explicit timeout the SDK waits up to 600s with 2 built-in
         # retries; a hung upstream held `busy` for many minutes and every ask /
         # translate queued behind it. process_text already retries transients.
-        timeout = httpx.Timeout(90.0, connect=10.0, read=90.0)
+        timeout = _openai_timeout()
         return OpenAI(api_key=key, base_url=endpoint, timeout=timeout, max_retries=0)
 
     def set_keys(self, keys: dict[str, str]) -> None:
@@ -1535,7 +1550,7 @@ class Pipeline:
         if not key:
             logging.getLogger("nod").warning("think_answer decision=fallback reason=no_deepseek_key")
             return self.client, self._model, False
-        timeout = httpx.Timeout(90.0, connect=10.0, read=90.0)
+        timeout = _openai_timeout()
         client = OpenAI(
             api_key=key,
             base_url=PROVIDER_ENDPOINTS["deepseek"],
