@@ -65,6 +65,8 @@ from server.lang import (
 )
 from server.ollama_llm import (
     OLLAMA_NON_STREAM_TIMEOUT_S,
+    OLLAMA_NOTES_DEADLINE_S,
+    OLLAMA_NOTES_FALLBACK_RESERVE_S,
     OLLAMA_STREAM_DEFAULT_READ_S,
     OLLAMA_STREAM_TRANSLATE_READ_S,
     OLLAMA_WEB_TOOL_MODES,
@@ -1966,6 +1968,9 @@ class Pipeline:
             kw.update(overrides)
             return kw
 
+        t_start = time.monotonic()
+        deadline = t_start + OLLAMA_NOTES_DEADLINE_S
+
         retry_messages: list[dict] = []
         retry_injected = False
         for msg in messages:
@@ -1982,26 +1987,59 @@ class Pipeline:
         total_in = 0
         total_out = 0
         saw_usage = False
+        attempt = 0
+        invalid_prev = False
+        deepseek_tried = False
 
-        for attempt in (1, 2, 3):
+        while attempt < 3:
             if seq != self._gen_seq or self._cancel.is_set():
                 self.emit({"type": "done", "id": qid, "stt": 0, "llm": round(time.time() - t0, 2), "ok": False})
                 return None
+            attempt += 1
+            remaining = deadline - time.monotonic()
+            if attempt <= 2 and (
+                not ollama_configured()
+                or last_err is not None
+                or (attempt == 2 and not invalid_prev)
+                or remaining < 0.2
+            ):
+                # This Ollama rung is unavailable or out of budget: DeepSeek next.
+                if deepseek_tried:
+                    break
+                attempt = 3
+            if attempt == 3:
+                if deepseek_tried:
+                    break
+                deepseek_tried = True
             text = ""
             stream = None
             last_err = None
+            deadline_hit = False
             try:
                 if attempt == 1:
                     kwargs = build_kwargs()
                 elif attempt == 2:
                     kwargs = build_kwargs(messages=retry_messages, temperature=0.2)
                 else:
-                    kwargs = build_kwargs(messages=retry_messages)
+                    kwargs = build_kwargs(
+                        messages=retry_messages if invalid_prev else messages
+                    )
                 if attempt <= 2:
+                    remaining = deadline - time.monotonic()
+                    if deepseek_tried:
+                        ollama_timeout = max(0.5, remaining)
+                    else:
+                        ollama_timeout = max(
+                            0.5,
+                            min(
+                                remaining - OLLAMA_NOTES_FALLBACK_RESERVE_S,
+                                remaining,
+                            ),
+                        )
                     stream = chat_completions_with_ollama_fallback(
                         kwargs=kwargs,
-                        ollama_timeout=OLLAMA_STREAM_DEFAULT_READ_S,
-                        fallback=lambda kw=kwargs: answer_client.chat.completions.create(**kw),
+                        ollama_timeout=ollama_timeout,
+                        fallback=None,
                     )
                 else:
                     stream = answer_client.chat.completions.create(**kwargs)
@@ -2016,11 +2054,13 @@ class Pipeline:
                         total_in += got[0]
                         total_out += got[1]
                         saw_usage = True
-                    if not ch.choices:
-                        continue
-                    piece = getattr(ch.choices[0].delta, "content", None) or ""
-                    if piece:
-                        text += piece
+                    if ch.choices:
+                        piece = getattr(ch.choices[0].delta, "content", None) or ""
+                        if piece:
+                            text += piece
+                    if time.monotonic() >= deadline:
+                        deadline_hit = True
+                        break
                 normalized = normalize_notes(text)
                 ok = normalized is not None
                 repaired = int(ok and not raw_json_parses(text))
@@ -2031,8 +2071,14 @@ class Pipeline:
                 if ok:
                     answer = normalized
                     break
+                if deadline_hit:
+                    last_err = TimeoutError("notes deadline exceeded")
+                    invalid_prev = False
+                else:
+                    invalid_prev = True
             except Exception as e:
                 last_err = e
+                invalid_prev = False
                 logging.getLogger("nod").info(
                     "notes_json attempt=%d ok=0 repaired=0 chars=%d",
                     attempt, len(text),

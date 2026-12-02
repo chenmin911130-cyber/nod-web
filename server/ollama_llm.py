@@ -22,7 +22,17 @@ OLLAMA_NON_STREAM_TIMEOUT_S = 6.0
 # max 2.38 s and 3.16 s; 5 s is ~1.6x the worst observed, so a stalled Ollama
 # reaches the DeepSeek fallback in 5 s instead of 12 s.
 OLLAMA_STREAM_TRANSLATE_READ_S = 5.0
+# Quinn #377 retest: 100 stall-free raw streams, max inter-chunk gap 1.44 s;
+# 15 s is ~10x that observed max, so a mid-stream hiccup is not cut at 5 s
+# (which previously left the user with a partial line, e.g. only "The").
+OLLAMA_STREAM_INTER_CHUNK_READ_S = 15.0
 OLLAMA_STREAM_DEFAULT_READ_S = 25.0
+
+# Overall wall-clock for the notes attempt ladder (Quinn N1: 8–10 s).
+# Real notes totals: median 2.5 s, p95 4.2 s, max 8.4 s (n=48); 10 s is just above
+# the observed success max and replaces the old ~25 s+25 s worst case.
+OLLAMA_NOTES_DEADLINE_S = 10.0
+OLLAMA_NOTES_FALLBACK_RESERVE_S = 3.0  # leave time for DeepSeek after an Ollama stall
 
 OLLAMA_WEB_SEARCH_URL = "https://ollama.com/api/web_search"
 OLLAMA_WEB_FETCH_URL = "https://ollama.com/api/web_fetch"
@@ -100,6 +110,26 @@ def _strip_for_ollama(kwargs: dict[str, Any]) -> dict[str, Any]:
 
 def _httpx_timeout(read_s: float, *, connect_s: float = OLLAMA_CONNECT_TIMEOUT_S) -> httpx.Timeout:
     return httpx.Timeout(read_s, connect=connect_s, read=read_s, write=read_s, pool=connect_s)
+
+
+def _set_httpx_read_timeout(res: Any, seconds: float) -> None:
+    """Bump the per-read timeout on an already-open response; never raise.
+
+    httpcore re-reads ``request.extensions["timeout"]["read"]`` on every socket
+    receive, and httpx stores a fresh dict there (``Timeout.as_dict()``), so
+    mutating it per request is safe.
+    """
+    try:
+        request = getattr(res, "request", None)
+        extensions = getattr(request, "extensions", None)
+        if not isinstance(extensions, dict):
+            return
+        timeout = extensions.get("timeout")
+        if not isinstance(timeout, dict):
+            return
+        timeout["read"] = seconds
+    except Exception:
+        return
 
 
 def _ns_usage(data: dict[str, Any] | None) -> Any | None:
@@ -419,6 +449,7 @@ def _iter_ollama_sse(
 ) -> Iterator[Any]:
     saw_done = False
     saw_finish = False
+    inter_chunk_bumped = False
     try:
         for line in res.iter_lines():
             if not line:
@@ -443,6 +474,11 @@ def _iter_ollama_sse(
                 for choice in parsed.choices:
                     if getattr(choice, "finish_reason", None):
                         saw_finish = True
+                if not inter_chunk_bumped and _chunk_has_content_token(parsed):
+                    # First token arrived: subsequent gaps use the wider budget.
+                    # Bump before yielding so the caller's next socket read sees it.
+                    _set_httpx_read_timeout(res, OLLAMA_STREAM_INTER_CHUNK_READ_S)
+                    inter_chunk_bumped = True
                 yield parsed
         if not saw_done and not saw_finish:
             _log.warning("ollama stream ended without [DONE]")
@@ -458,7 +494,7 @@ class _OllamaWebToolsStream:
         self,
         payload: dict[str, Any],
         ollama_timeout: float,
-        fallback: Callable[[], Any],
+        fallback: Callable[[], Any] | None,
     ):
         self._payload = payload
         self._ollama_timeout = ollama_timeout
@@ -501,7 +537,7 @@ class _OllamaWebToolsStream:
             self._hold_client = client
             self._hold_response = res
         except Exception as exc:
-            self._start_fallback(exc.__class__.__name__)
+            self._start_fallback(exc.__class__.__name__, exc)
 
     def _close_holds(self) -> None:
         if self._hold_response is not None:
@@ -517,9 +553,14 @@ class _OllamaWebToolsStream:
                 pass
             self._hold_client = None
 
-    def _start_fallback(self, reason: str) -> None:
+    def _start_fallback(self, reason: str, exc: Exception | None = None) -> None:
         if self._using_fallback:
             return
+        if self._fallback is None:
+            self._close_holds()
+            if exc is not None:
+                raise exc
+            raise ValueError("ollama empty stream")
         _log.info("ollama web tools stream fallback reason=%s", reason)
         self._close_holds()
         self._using_fallback = True
@@ -586,7 +627,7 @@ class _OllamaWebToolsStream:
                 raise
             except Exception as exc:
                 if not self._using_fallback and not self._saw_content:
-                    self._start_fallback(exc.__class__.__name__)
+                    self._start_fallback(exc.__class__.__name__, exc)
                     continue
                 raise
             if _chunk_has_content_token(chunk):
@@ -629,7 +670,7 @@ class _OllamaOrFallbackStream:
         self,
         payload: dict[str, Any],
         ollama_timeout: float,
-        fallback: Callable[[], Any],
+        fallback: Callable[[], Any] | None,
     ):
         self._payload = payload
         self._ollama_timeout = ollama_timeout
@@ -684,7 +725,12 @@ class _OllamaOrFallbackStream:
         self._ollama_iter = _iter_ollama_sse(res, saw_content=self._saw_content_fn)
         self._active_iter = self._ollama_iter
 
-    def _start_fallback(self, reason: str) -> None:
+    def _start_fallback(self, reason: str, exc: Exception | None = None) -> None:
+        if self._fallback is None:
+            self._close_ollama()
+            if exc is not None:
+                raise exc
+            raise ValueError("ollama empty stream")
         _log.info("ollama stream fallback reason=%s", reason)
         self._close_ollama()
         self._using_fallback = True
@@ -699,7 +745,7 @@ class _OllamaOrFallbackStream:
             try:
                 self._start_ollama()
             except Exception as exc:
-                self._start_fallback(exc.__class__.__name__)
+                self._start_fallback(exc.__class__.__name__, exc)
         while True:
             try:
                 chunk = next(self._active_iter)  # type: ignore[arg-type]
@@ -711,7 +757,7 @@ class _OllamaOrFallbackStream:
                 raise
             except Exception as exc:
                 if not self._using_fallback and not self._saw_content:
-                    self._start_fallback(exc.__class__.__name__)
+                    self._start_fallback(exc.__class__.__name__, exc)
                     continue
                 raise
             if _chunk_has_content_token(chunk):
@@ -751,10 +797,16 @@ def chat_completions_with_ollama_fallback(
     *,
     kwargs: dict[str, Any],
     ollama_timeout: float,
-    fallback: Callable[[], Any],
+    fallback: Callable[[], Any] | None,
 ) -> Any:
-    """Try Ollama when configured; on failure run ``fallback`` (stream: before first content token only)."""
+    """Try Ollama when configured; on failure run ``fallback`` (stream: before first content token only).
+
+    ``fallback=None`` means Ollama only: any failure (including an empty stream)
+    propagates instead of starting a second provider.
+    """
     if not ollama_configured():
+        if fallback is None:
+            raise RuntimeError("ollama not configured")
         return fallback()
     stream = bool(kwargs.get("stream"))
     enable_web_tools = bool(kwargs.get("ollama_web_tools"))
@@ -776,5 +828,7 @@ def chat_completions_with_ollama_fallback(
         )
         return result
     except Exception as exc:
+        if fallback is None:
+            raise
         _log.info("ollama fallback reason=%s", exc.__class__.__name__)
         return fallback()

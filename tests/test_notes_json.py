@@ -8,6 +8,8 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
+import httpx
+
 from server.app import Pipeline
 from server.notes_json import NOTES_LIST_KEYS, normalize_notes, repair_json_text
 
@@ -126,12 +128,17 @@ def _run_notes(pipe: Pipeline, chunks_per_attempt: list[list], deepseek_chunks: 
     calls = []
 
     def fake_ollama(*, kwargs, ollama_timeout, fallback):
-        calls.append(kwargs)
+        calls.append({**kwargs, "_ollama_timeout": ollama_timeout, "_fallback": fallback})
         index = len(calls) - 1
-        return iter(chunks_per_attempt[index])
+        item = chunks_per_attempt[index]
+        if isinstance(item, BaseException):
+            raise item
+        return iter(item)
 
     pipe.client.chat.completions.create.return_value = iter(deepseek_chunks or [])
-    with mock.patch("server.app.chat_completions_with_ollama_fallback", side_effect=fake_ollama):
+    with mock.patch(
+        "server.app.chat_completions_with_ollama_fallback", side_effect=fake_ollama
+    ), mock.patch("server.app.ollama_configured", return_value=True):
         pipe.process_text("[NOD_NOTES:auto]\nWrite structured notes\nTalk", "notes")
     return calls
 
@@ -213,6 +220,69 @@ class NotesPipelineTests(unittest.TestCase):
             )
         self.assertTrue(record.called)
         self.assertEqual(record.call_args.args[5], (4, 6))
+
+    def test_transport_failure_on_first_ollama_attempt_goes_straight_to_deepseek(self):
+        for exc in (httpx.ReadTimeout("timed out"), httpx.ConnectError("refused")):
+            with self.subTest(type(exc).__name__):
+                events: list[dict] = []
+                pipe = _pipeline(events)
+                calls = _run_notes(
+                    pipe,
+                    [exc],
+                    deepseek_chunks=[_chunk('{"summary":"deepseek","takeaways":[]}')],
+                )
+                self.assertEqual(len(calls), 1)
+                pipe.client.chat.completions.create.assert_called_once()
+                chunks = [e for e in events if e.get("type") == "chunk"]
+                self.assertEqual(len(chunks), 1)
+                self.assertEqual(json.loads(chunks[0]["text"])["summary"], "deepseek")
+                self.assertTrue(any(e.get("type") == "done" and e.get("ok") is True for e in events))
+
+    def test_notes_deadline_skips_second_ollama_retry(self):
+        self.assertEqual(__import__("server.ollama_llm", fromlist=["x"]).OLLAMA_NOTES_DEADLINE_S, 10.0)
+        events: list[dict] = []
+        pipe = _pipeline(events)
+        calls: list[dict] = []
+        # Attempt 1 runs under the deadline; only after it returns does the clock
+        # jump past t_start + 10 so the remaining budget is below 0.2 s.
+        phase = {"attempt_1_done": False}
+
+        def ollama_stream():
+            yield _chunk("not json")
+            phase["attempt_1_done"] = True
+
+        def fake_ollama(*, kwargs, ollama_timeout, fallback):
+            calls.append({**kwargs, "_ollama_timeout": ollama_timeout, "_fallback": fallback})
+            return ollama_stream()
+
+        def fake_monotonic():
+            return 11.0 if phase["attempt_1_done"] else 0.0
+
+        pipe.client.chat.completions.create.return_value = iter(
+            [_chunk('{"summary":"deepseek","takeaways":[]}')]
+        )
+        with mock.patch(
+            "server.app.chat_completions_with_ollama_fallback", side_effect=fake_ollama
+        ), mock.patch("server.app.ollama_configured", return_value=True), mock.patch(
+            "server.app.time.monotonic", side_effect=fake_monotonic
+        ):
+            pipe.process_text("[NOD_NOTES:auto]\nWrite structured notes\nTalk", "notes")
+        self.assertEqual(len(calls), 1)
+        pipe.client.chat.completions.create.assert_called_once()
+        chunks = [e for e in events if e.get("type") == "chunk"]
+        self.assertEqual(len(chunks), 1)
+        self.assertEqual(json.loads(chunks[0]["text"])["summary"], "deepseek")
+        self.assertTrue(any(e.get("type") == "done" and e.get("ok") is True for e in events))
+
+    def test_notes_ollama_timeout_leaves_deepseek_reserve(self):
+        events: list[dict] = []
+        pipe = _pipeline(events)
+        calls = _run_notes(pipe, [[_chunk('{"summary":"ok"}')]])
+        self.assertEqual(len(calls), 1)
+        self.assertLessEqual(calls[0]["_ollama_timeout"], 7.0)
+        self.assertLess(calls[0]["_ollama_timeout"], 10.0)
+        self.assertNotEqual(calls[0]["_ollama_timeout"], 25.0)
+        self.assertIsNone(calls[0]["_fallback"])
 
     def test_notes_calls_use_json_object_and_other_modes_do_not(self):
         events: list[dict] = []
