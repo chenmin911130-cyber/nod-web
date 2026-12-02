@@ -374,34 +374,6 @@ class StreamTests(unittest.TestCase):
     def test_inter_chunk_read_budget_is_fifteen_seconds(self):
         self.assertEqual(ollama_llm.OLLAMA_STREAM_INTER_CHUNK_READ_S, 15.0)
 
-    def test_read_timeout_bumps_after_first_content_token(self):
-        extensions = {"timeout": {"connect": 2.5, "read": 5.0, "write": 5.0, "pool": 2.5}}
-        response = _FakeResponse(
-            200,
-            lines=_lines(_chunk_body("The"), _chunk_body(" end")),
-            extensions=extensions,
-        )
-        stream, _fallback, _client = self._stream(response)
-        it = iter(stream)
-        self.assertEqual(next(it).choices[0].delta.content, "The")
-        self.assertEqual(extensions["timeout"]["read"], 15.0)
-        self.assertEqual(next(it).choices[0].delta.content, " end")
-
-    def test_read_timeout_stays_first_token_budget_before_any_content(self):
-        extensions = {"timeout": {"connect": 2.5, "read": 5.0, "write": 5.0, "pool": 2.5}}
-        usage_only = {"choices": [{"delta": {"content": None}}], "usage": {"prompt_tokens": 1, "completion_tokens": 0}}
-        response = _FakeResponse(
-            200,
-            lines=_lines(usage_only, _chunk_body("late")),
-            extensions=extensions,
-        )
-        stream, _fallback, _client = self._stream(response)
-        it = iter(stream)
-        next(it)
-        self.assertEqual(extensions["timeout"]["read"], 5.0)
-        next(it)
-        self.assertEqual(extensions["timeout"]["read"], 15.0)
-
     def test_fallback_none_reraises_instead_of_starting_second_provider(self):
         response = _FakeResponse(429, {"error": "rate"})
         client = _FakeClient(send=lambda request: response)

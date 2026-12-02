@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import logging
 import os
+import socket
+import threading
 import time
 from types import SimpleNamespace
 from typing import Any, Callable, Iterator
@@ -32,7 +34,15 @@ OLLAMA_STREAM_DEFAULT_READ_S = 25.0
 # Real notes totals: median 2.5 s, p95 4.2 s, max 8.4 s (n=48); 10 s is just above
 # the observed success max and replaces the old ~25 s+25 s worst case.
 OLLAMA_NOTES_DEADLINE_S = 10.0
-OLLAMA_NOTES_FALLBACK_RESERVE_S = 3.0  # leave time for DeepSeek after an Ollama stall
+# Each Ollama attempt gets a 5 s first-content-token budget (wall-clock; SSE
+# keepalives do not reset it). A stalled Ollama is abandoned here, leaving DeepSeek
+# its own independent budget below.
+OLLAMA_NOTES_FIRST_TOKEN_S = 5.0
+# Do not start an Ollama attempt/repair with less than this left: go to DeepSeek.
+OLLAMA_NOTES_MIN_ATTEMPT_S = 2.0
+# The DeepSeek fallback leg has its OWN wall-clock budget, independent of the 10 s
+# Ollama deadline, so a valid DeepSeek stream is never cut by the Ollama deadline.
+OLLAMA_NOTES_DEEPSEEK_BUDGET_S = 8.0
 
 OLLAMA_WEB_SEARCH_URL = "https://ollama.com/api/web_search"
 OLLAMA_WEB_FETCH_URL = "https://ollama.com/api/web_fetch"
@@ -112,24 +122,107 @@ def _httpx_timeout(read_s: float, *, connect_s: float = OLLAMA_CONNECT_TIMEOUT_S
     return httpx.Timeout(read_s, connect=connect_s, read=read_s, write=read_s, pool=connect_s)
 
 
-def _set_httpx_read_timeout(res: Any, seconds: float) -> None:
-    """Bump the per-read timeout on an already-open response; never raise.
+class WallClockWatchdog:
+    """Fire ``on_fire`` once, ``seconds`` after start(), unless cancel()led."""
 
-    httpcore re-reads ``request.extensions["timeout"]["read"]`` on every socket
-    receive, and httpx stores a fresh dict there (``Timeout.as_dict()``), so
-    mutating it per request is safe.
+    def __init__(self, seconds: float, on_fire: Callable[[], None], *, label: str = ""):
+        self._seconds = max(0.0, float(seconds))
+        self._on_fire = on_fire
+        self._label = label
+        self._stop = threading.Event()
+        self._fired = threading.Event()
+        self._cancelled = False
+        self._lock = threading.Lock()
+        self._thread: threading.Thread | None = None
+
+    def _run(self) -> None:
+        try:
+            if self._stop.wait(self._seconds):
+                return
+            with self._lock:
+                if self._cancelled:
+                    return
+                # Set ``fired`` before running the callback so a consumer that
+                # unwinds at the same moment can map the failure to a timeout.
+                self._fired.set()
+            try:
+                self._on_fire()
+            except Exception:
+                _log.exception("ollama watchdog callback failed label=%s", self._label)
+        except Exception:
+            _log.exception("ollama watchdog thread failed label=%s", self._label)
+
+    def start(self) -> "WallClockWatchdog":
+        try:
+            thread = threading.Thread(
+                target=self._run, name=f"nod-watchdog-{self._label or 'timer'}", daemon=True
+            )
+            self._thread = thread
+            thread.start()
+        except Exception:
+            _log.exception("ollama watchdog failed to start label=%s", self._label)
+        return self
+
+    def cancel(self) -> None:
+        with self._lock:
+            if self._cancelled:
+                return
+            self._cancelled = True
+        self._stop.set()
+        thread = self._thread
+        if thread is not None and thread is not threading.current_thread():
+            try:
+                thread.join(timeout=1.0)
+            except Exception:
+                pass
+
+    @property
+    def fired(self) -> bool:
+        return self._fired.is_set()
+
+
+def _abort_http(client: Any, response: Any = None) -> None:
+    """Force an in-flight request to fail from another thread; never raise.
+
+    ``socket.close()`` on its own does not wake a thread blocked in ``recv()`` /
+    ``send()`` on Linux; ``shutdown()`` does. httpcore keeps the live connection in
+    the pool while it is in use, so walk the pinned httpx/httpcore objects, shut the
+    socket down, then close the response/client.
     """
     try:
-        request = getattr(res, "request", None)
-        extensions = getattr(request, "extensions", None)
-        if not isinstance(extensions, dict):
-            return
-        timeout = extensions.get("timeout")
-        if not isinstance(timeout, dict):
-            return
-        timeout["read"] = seconds
+        transport = getattr(client, "_transport", None)
+        pool = getattr(transport, "_pool", None)
+        for conn in list(getattr(pool, "_connections", None) or []):
+            inner = getattr(conn, "_connection", None)
+            stream = getattr(inner, "_network_stream", None) if inner is not None else None
+            getter = getattr(stream, "get_extra_info", None)
+            if not callable(getter):
+                continue
+            try:
+                sock = getter("socket")
+            except Exception:
+                sock = None
+            if sock is None:
+                continue
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            try:
+                sock.close()
+            except OSError:
+                pass
     except Exception:
-        return
+        pass
+    if response is not None:
+        try:
+            response.close()
+        except Exception:
+            pass
+    try:
+        client.close()
+    except Exception:
+        pass
 
 
 def _ns_usage(data: dict[str, Any] | None) -> Any | None:
@@ -363,7 +456,10 @@ def _ollama_web_tool_phase(
 
 
 def _ollama_open_sse_stream(
-    payload: dict[str, Any], ollama_timeout: float
+    payload: dict[str, Any],
+    ollama_timeout: float,
+    *,
+    total_budget_s: float | None = None,
 ) -> tuple[httpx.Client, httpx.Response, Iterator[Any]]:
     headers = {
         "Authorization": f"Bearer {ollama_api_key()}",
@@ -377,23 +473,69 @@ def _ollama_open_sse_stream(
     def _saw() -> bool:
         return saw["v"]
 
-    client = httpx.Client(timeout=_httpx_timeout(ollama_timeout))
-    res = client.send(
-        client.build_request("POST", ollama_chat_url(), headers=headers, json=body),
-        stream=True,
+    # 15 s is the request-level read timeout for the whole life of the response.
+    # ``ollama_timeout`` is only the first-content-token wall-clock budget, enforced
+    # by the watchdog below; SSE keepalives do not reset it.
+    client = httpx.Client(timeout=_httpx_timeout(OLLAMA_STREAM_INTER_CHUNK_READ_S))
+    hold: dict[str, Any] = {"response": None}
+
+    def _abort() -> None:
+        _abort_http(client, hold["response"])
+
+    first = WallClockWatchdog(ollama_timeout, _abort, label="ollama-first-token").start()
+    total = (
+        WallClockWatchdog(total_budget_s, _abort, label="ollama-total").start()
+        if total_budget_s is not None
+        else None
     )
+    try:
+        res = client.send(
+            client.build_request("POST", ollama_chat_url(), headers=headers, json=body),
+            stream=True,
+        )
+        hold["response"] = res
+    except BaseException:
+        first.cancel()
+        if total is not None:
+            total.cancel()
+        try:
+            client.close()
+        except Exception:
+            pass
+        raise
     if res.status_code == 429 or res.status_code >= 400:
+        first.cancel()
+        if total is not None:
+            total.cancel()
         res.close()
         client.close()
         raise httpx.HTTPStatusError(f"ollama http {res.status_code}", request=res.request, response=res)
+
+    def _watchdog_exc(exc: BaseException | None) -> BaseException | None:
+        if total is not None and total.fired:
+            return httpx.ReadTimeout("ollama total budget exceeded")
+        # Only before the first content token: after it the first-token watchdog
+        # is cancelled and must never mask an unrelated mid-stream error.
+        if first.fired and not saw["v"]:
+            return httpx.ReadTimeout("ollama first-token budget exceeded")
+        return exc
 
     def _iter() -> Iterator[Any]:
         try:
             for chunk in _iter_ollama_sse(res, saw_content=_saw):
                 if _chunk_has_content_token(chunk):
                     saw["v"] = True
+                    first.cancel()
                 yield chunk
+        except BaseException as exc:
+            mapped = _watchdog_exc(exc)
+            if mapped is exc:
+                raise
+            raise mapped from exc
         finally:
+            first.cancel()
+            if total is not None:
+                total.cancel()
             res.close()
             client.close()
 
@@ -449,7 +591,6 @@ def _iter_ollama_sse(
 ) -> Iterator[Any]:
     saw_done = False
     saw_finish = False
-    inter_chunk_bumped = False
     try:
         for line in res.iter_lines():
             if not line:
@@ -474,11 +615,6 @@ def _iter_ollama_sse(
                 for choice in parsed.choices:
                     if getattr(choice, "finish_reason", None):
                         saw_finish = True
-                if not inter_chunk_bumped and _chunk_has_content_token(parsed):
-                    # First token arrived: subsequent gaps use the wider budget.
-                    # Bump before yielding so the caller's next socket read sees it.
-                    _set_httpx_read_timeout(res, OLLAMA_STREAM_INTER_CHUNK_READ_S)
-                    inter_chunk_bumped = True
                 yield parsed
         if not saw_done and not saw_finish:
             _log.warning("ollama stream ended without [DONE]")
@@ -495,10 +631,12 @@ class _OllamaWebToolsStream:
         payload: dict[str, Any],
         ollama_timeout: float,
         fallback: Callable[[], Any] | None,
+        total_budget_s: float | None = None,
     ):
         self._payload = payload
         self._ollama_timeout = ollama_timeout
         self._fallback = fallback
+        self._total_budget_s = total_budget_s
         self._started = False
         self._using_fallback = False
         self._saw_content = False
@@ -533,7 +671,11 @@ class _OllamaWebToolsStream:
                 if k not in ("messages", "stream", "ollama_web_tools")
             }
             stream_payload["messages"] = messages
-            client, res, self._inner = _ollama_open_sse_stream(stream_payload, self._ollama_timeout)
+            client, res, self._inner = _ollama_open_sse_stream(
+                stream_payload,
+                self._ollama_timeout,
+                total_budget_s=self._total_budget_s,
+            )
             self._hold_client = client
             self._hold_response = res
         except Exception as exc:
@@ -671,10 +813,12 @@ class _OllamaOrFallbackStream:
         payload: dict[str, Any],
         ollama_timeout: float,
         fallback: Callable[[], Any] | None,
+        total_budget_s: float | None = None,
     ):
         self._payload = payload
         self._ollama_timeout = ollama_timeout
         self._fallback = fallback
+        self._total_budget_s = total_budget_s
         self._saw_content = False
         self._using_fallback = False
         self._ollama_client: httpx.Client | None = None
@@ -682,12 +826,40 @@ class _OllamaOrFallbackStream:
         self._ollama_iter: Iterator[Any] | None = None
         self._fallback_stream: Any = None
         self._active_iter: Iterator[Any] | None = None
+        self._first_watchdog: WallClockWatchdog | None = None
+        self._total_watchdog: WallClockWatchdog | None = None
         self._t0 = time.monotonic()
         self._ttft_ms: int | None = None
         self._done_logged = False
 
     def _saw_content_fn(self) -> bool:
         return self._saw_content
+
+    def _cancel_watchdogs(self) -> None:
+        for watchdog in (self._first_watchdog, self._total_watchdog):
+            if watchdog is not None:
+                watchdog.cancel()
+
+    def _watchdog_exc(self, exc: BaseException | None = None) -> BaseException | None:
+        # Watchdogs belong to the Ollama attempt. Once the fallback is active their
+        # fired state is stale: never let it turn a fallback failure into a timeout.
+        if self._using_fallback:
+            return exc
+        if self._total_watchdog is not None and self._total_watchdog.fired:
+            return httpx.ReadTimeout("ollama total budget exceeded")
+        if (
+            self._first_watchdog is not None
+            and self._first_watchdog.fired
+            and not self._saw_content
+        ):
+            return httpx.ReadTimeout("ollama first-token budget exceeded")
+        return exc
+
+    def _abort_ollama(self) -> None:
+        client = self._ollama_client
+        if client is None:
+            return
+        _abort_http(client, self._ollama_response)
 
     def _close_ollama(self) -> None:
         if self._ollama_response is not None:
@@ -711,21 +883,42 @@ class _OllamaOrFallbackStream:
         }
         body = dict(self._payload)
         body["stream"] = True
-        client = httpx.Client(timeout=_httpx_timeout(self._ollama_timeout))
-        res = client.send(
-            client.build_request("POST", ollama_chat_url(), headers=headers, json=body),
-            stream=True,
-        )
+        # The request-level read timeout is the 15 s inter-chunk budget for the whole
+        # response, not the first-token budget: httpcore reads it once, before its
+        # read loop. First-token is enforced by the wall-clock watchdog below.
+        # For ask/default streams the effective no-bytes wait before the first token
+        # is min(OLLAMA_STREAM_DEFAULT_READ_S, 15 s); keepalive bytes extend it up to
+        # the full 25 s wall-clock budget.
+        client = httpx.Client(timeout=_httpx_timeout(OLLAMA_STREAM_INTER_CHUNK_READ_S))
+        self._ollama_client = client
+        self._first_watchdog = WallClockWatchdog(
+            self._ollama_timeout, self._abort_ollama, label="ollama-first-token"
+        ).start()
+        if self._total_budget_s is not None:
+            self._total_watchdog = WallClockWatchdog(
+                self._total_budget_s, self._abort_ollama, label="ollama-total"
+            ).start()
+        try:
+            res = client.send(
+                client.build_request("POST", ollama_chat_url(), headers=headers, json=body),
+                stream=True,
+            )
+        except BaseException:
+            self._cancel_watchdogs()
+            self._close_ollama()
+            raise
         if res.status_code == 429 or res.status_code >= 400:
+            self._cancel_watchdogs()
             res.close()
             client.close()
+            self._ollama_client = None
             raise httpx.HTTPStatusError(f"ollama http {res.status_code}", request=res.request, response=res)
-        self._ollama_client = client
         self._ollama_response = res
         self._ollama_iter = _iter_ollama_sse(res, saw_content=self._saw_content_fn)
         self._active_iter = self._ollama_iter
 
     def _start_fallback(self, reason: str, exc: Exception | None = None) -> None:
+        self._cancel_watchdogs()
         if self._fallback is None:
             self._close_ollama()
             if exc is not None:
@@ -745,26 +938,40 @@ class _OllamaOrFallbackStream:
             try:
                 self._start_ollama()
             except Exception as exc:
-                self._start_fallback(exc.__class__.__name__, exc)
+                mapped = self._watchdog_exc(exc)
+                self._start_fallback(mapped.__class__.__name__, mapped)
         while True:
             try:
                 chunk = next(self._active_iter)  # type: ignore[arg-type]
             except StopIteration:
+                watchdog_exc = self._watchdog_exc()
+                self._cancel_watchdogs()
+                if watchdog_exc is not None:
+                    if not self._using_fallback and not self._saw_content:
+                        self._start_fallback(watchdog_exc.__class__.__name__, watchdog_exc)
+                        continue
+                    raise watchdog_exc
                 if not self._using_fallback and not self._saw_content:
                     self._start_fallback("empty_stream")
                     continue
                 self._log_done()
                 raise
             except Exception as exc:
+                mapped = self._watchdog_exc(exc)
                 if not self._using_fallback and not self._saw_content:
-                    self._start_fallback(exc.__class__.__name__, exc)
+                    self._start_fallback(mapped.__class__.__name__, mapped)
                     continue
-                raise
+                self._cancel_watchdogs()
+                if mapped is exc:
+                    raise
+                raise mapped from exc
             if _chunk_has_content_token(chunk):
                 if not self._saw_content and not self._using_fallback:
                     self._ttft_ms = int((time.monotonic() - self._t0) * 1000)
                     _log.info("ollama ok stream=1 model=%s ttft_ms=%d", ollama_model(), self._ttft_ms)
                 self._saw_content = True
+                if self._first_watchdog is not None:
+                    self._first_watchdog.cancel()
             return chunk
 
     def _log_done(self) -> None:
@@ -779,6 +986,7 @@ class _OllamaOrFallbackStream:
         )
 
     def close(self) -> None:
+        self._cancel_watchdogs()
         self._close_ollama()
         if self._fallback_stream is not None:
             try:
@@ -798,6 +1006,7 @@ def chat_completions_with_ollama_fallback(
     kwargs: dict[str, Any],
     ollama_timeout: float,
     fallback: Callable[[], Any] | None,
+    total_budget_s: float | None = None,
 ) -> Any:
     """Try Ollama when configured; on failure run ``fallback`` (stream: before first content token only).
 
@@ -813,8 +1022,8 @@ def chat_completions_with_ollama_fallback(
     payload = _strip_for_ollama(kwargs)
     if stream:
         if enable_web_tools:
-            return _OllamaWebToolsStream(payload, ollama_timeout, fallback)
-        return _OllamaOrFallbackStream(payload, ollama_timeout, fallback)
+            return _OllamaWebToolsStream(payload, ollama_timeout, fallback, total_budget_s)
+        return _OllamaOrFallbackStream(payload, ollama_timeout, fallback, total_budget_s)
     t0 = time.monotonic()
     try:
         if enable_web_tools:

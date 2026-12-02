@@ -66,10 +66,13 @@ from server.lang import (
 from server.ollama_llm import (
     OLLAMA_NON_STREAM_TIMEOUT_S,
     OLLAMA_NOTES_DEADLINE_S,
-    OLLAMA_NOTES_FALLBACK_RESERVE_S,
+    OLLAMA_NOTES_DEEPSEEK_BUDGET_S,
+    OLLAMA_NOTES_FIRST_TOKEN_S,
+    OLLAMA_NOTES_MIN_ATTEMPT_S,
     OLLAMA_STREAM_DEFAULT_READ_S,
     OLLAMA_STREAM_TRANSLATE_READ_S,
     OLLAMA_WEB_TOOL_MODES,
+    WallClockWatchdog,
     chat_completions_with_ollama_fallback,
     completion_message_text,
     ollama_configured,
@@ -1988,61 +1991,128 @@ class Pipeline:
         total_out = 0
         saw_usage = False
         attempt = 0
+        ollama_calls = 0
         invalid_prev = False
         deepseek_tried = False
 
-        while attempt < 3:
+        def _log_json_attempt(ok: bool, text: str, *, repaired: bool = False) -> None:
+            logging.getLogger("nod").info(
+                "notes_json attempt=%d ok=%d repaired=%d chars=%d",
+                attempt, int(ok), int(repaired), len(text),
+            )
+
+        def _keep_buffered(text: str) -> bool:
+            # B3: never emit partial JSON, but a complete valid object that was
+            # already buffered before a timeout/failure is a valid answer.
+            nonlocal answer
+            if not text:
+                return False
+            normalized = normalize_notes(text)
+            if normalized is None:
+                return False
+            answer = normalized
+            _log_json_attempt(True, text, repaired=not raw_json_parses(text))
+            return True
+
+        while True:
             if seq != self._gen_seq or self._cancel.is_set():
                 self.emit({"type": "done", "id": qid, "stt": 0, "llm": round(time.time() - t0, 2), "ok": False})
                 return None
-            attempt += 1
             remaining = deadline - time.monotonic()
-            if attempt <= 2 and (
-                not ollama_configured()
-                or last_err is not None
-                or (attempt == 2 and not invalid_prev)
-                or remaining < 0.2
-            ):
-                # This Ollama rung is unavailable or out of budget: DeepSeek next.
-                if deepseek_tried:
-                    break
-                attempt = 3
-            if attempt == 3:
-                if deepseek_tried:
-                    break
-                deepseek_tried = True
+            use_ollama = (
+                ollama_calls < 2
+                and not deepseek_tried
+                and ollama_configured()
+                and last_err is None
+                and remaining >= OLLAMA_NOTES_MIN_ATTEMPT_S
+                and (ollama_calls == 0 or invalid_prev)
+            )
+            if not use_ollama and deepseek_tried:
+                break
+            attempt += 1
             text = ""
             stream = None
             last_err = None
-            deadline_hit = False
-            try:
-                if attempt == 1:
-                    kwargs = build_kwargs()
-                elif attempt == 2:
-                    kwargs = build_kwargs(messages=retry_messages, temperature=0.2)
-                else:
-                    kwargs = build_kwargs(
-                        messages=retry_messages if invalid_prev else messages
+
+            if use_ollama:
+                ollama_calls += 1
+                try:
+                    kwargs = (
+                        build_kwargs()
+                        if ollama_calls == 1
+                        else build_kwargs(messages=retry_messages, temperature=0.2)
                     )
-                if attempt <= 2:
+                    # Ollama is capped by the shared wall-clock deadline: the
+                    # first content token must arrive within min(5 s, remaining),
+                    # and no Ollama stream may outlive the deadline.
                     remaining = deadline - time.monotonic()
-                    if deepseek_tried:
-                        ollama_timeout = max(0.5, remaining)
-                    else:
-                        ollama_timeout = max(
-                            0.5,
-                            min(
-                                remaining - OLLAMA_NOTES_FALLBACK_RESERVE_S,
-                                remaining,
-                            ),
-                        )
                     stream = chat_completions_with_ollama_fallback(
                         kwargs=kwargs,
-                        ollama_timeout=ollama_timeout,
+                        ollama_timeout=min(OLLAMA_NOTES_FIRST_TOKEN_S, remaining),
                         fallback=None,
+                        total_budget_s=remaining,
                     )
-                else:
-                    stream = answer_client.chat.completions.create(**kwargs)
+                    with self._stream_lock():
+                        self._stream = stream
+                    for ch in stream:
+                        if seq != self._gen_seq or self._cancel.is_set():
+                            self.emit({"type": "done", "id": qid, "stt": 0, "llm": round(time.time() - t0, 2), "ok": False})
+                            return None
+                        got = llm_usage_from_chunk(ch)
+                        if got is not None:
+                            total_in += got[0]
+                            total_out += got[1]
+                            saw_usage = True
+                        if ch.choices:
+                            piece = getattr(ch.choices[0].delta, "content", None) or ""
+                            if piece:
+                                text += piece
+                    normalized = normalize_notes(text)
+                    ok = normalized is not None
+                    repaired = int(ok and not raw_json_parses(text))
+                    logging.getLogger("nod").info(
+                        "notes_json attempt=%d ok=%d repaired=%d chars=%d",
+                        attempt, int(ok), repaired, len(text),
+                    )
+                    if ok:
+                        answer = normalized
+                        break
+                    invalid_prev = True
+                except Exception as e:
+                    if _keep_buffered(text):
+                        break
+                    last_err = e
+                    invalid_prev = False
+                    _log_json_attempt(False, text)
+                    if seq != self._gen_seq or self._cancel.is_set():
+                        self.emit({"type": "done", "id": qid, "stt": 0, "llm": round(time.time() - t0, 2), "ok": False})
+                        return None
+                finally:
+                    with self._stream_lock():
+                        if getattr(self, "_stream", None) is stream:
+                            self._stream = None
+                    _close_llm_stream(stream)
+                continue
+
+            # DeepSeek leg: its own wall-clock budget, independent of the 10 s
+            # Ollama deadline, so a valid stream is never cut by that deadline.
+            deepseek_tried = True
+            holder: dict[str, Any] = {"stream": None}
+            ds_watchdog = WallClockWatchdog(
+                OLLAMA_NOTES_DEEPSEEK_BUDGET_S,
+                lambda: _close_llm_stream(holder["stream"]),
+                label="notes-deepseek",
+            ).start()
+            try:
+                kwargs = build_kwargs(
+                    messages=retry_messages if invalid_prev else messages
+                )
+                # Plain float only: an httpx.Timeout object crashed under httpx2
+                # (hotfix #380). It bounds connect/header wait and each read gap.
+                stream = answer_client.chat.completions.create(
+                    **kwargs, timeout=float(OLLAMA_NOTES_DEEPSEEK_BUDGET_S)
+                )
+                holder["stream"] = stream
                 with self._stream_lock():
                     self._stream = stream
                 for ch in stream:
@@ -2058,9 +2128,10 @@ class Pipeline:
                         piece = getattr(ch.choices[0].delta, "content", None) or ""
                         if piece:
                             text += piece
-                    if time.monotonic() >= deadline:
-                        deadline_hit = True
-                        break
+                    if ds_watchdog.fired:
+                        # The watchdog also closes the stream; this check covers a
+                        # steady trickle that never blocks long enough to raise.
+                        raise TimeoutError("notes deepseek budget exceeded")
                 normalized = normalize_notes(text)
                 ok = normalized is not None
                 repaired = int(ok and not raw_json_parses(text))
@@ -2069,28 +2140,31 @@ class Pipeline:
                     attempt, int(ok), repaired, len(text),
                 )
                 if ok:
+                    # Read to the end above, so the final usage chunk was consumed
+                    # (B5: real usage, not an estimate).
                     answer = normalized
                     break
-                if deadline_hit:
-                    last_err = TimeoutError("notes deadline exceeded")
-                    invalid_prev = False
-                else:
-                    invalid_prev = True
+                invalid_prev = True
             except Exception as e:
-                last_err = e
-                invalid_prev = False
-                logging.getLogger("nod").info(
-                    "notes_json attempt=%d ok=0 repaired=0 chars=%d",
-                    attempt, len(text),
+                if _keep_buffered(text):
+                    break
+                last_err = (
+                    TimeoutError("notes deepseek budget exceeded")
+                    if ds_watchdog.fired
+                    else e
                 )
+                invalid_prev = False
+                _log_json_attempt(False, text)
                 if seq != self._gen_seq or self._cancel.is_set():
                     self.emit({"type": "done", "id": qid, "stt": 0, "llm": round(time.time() - t0, 2), "ok": False})
                     return None
             finally:
+                ds_watchdog.cancel()
                 with self._stream_lock():
                     if getattr(self, "_stream", None) is stream:
                         self._stream = None
                 _close_llm_stream(stream)
+            break
 
         if not answer:
             self.emit({
