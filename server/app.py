@@ -63,20 +63,21 @@ from server.lang import (
     split_code_switched,
     translate_should_passthrough,
 )
-from server.gemini_llm import (
-    GEMINI_NON_STREAM_TIMEOUT_S,
-    GEMINI_STREAM_DEFAULT_READ_S,
-    GEMINI_STREAM_TRANSLATE_READ_S,
-    GROUNDED_MODES,
-    chat_completions_with_gemini_fallback,
+from server.ollama_llm import (
+    OLLAMA_NON_STREAM_TIMEOUT_S,
+    OLLAMA_STREAM_DEFAULT_READ_S,
+    OLLAMA_STREAM_TRANSLATE_READ_S,
+    OLLAMA_WEB_TOOL_MODES,
+    chat_completions_with_ollama_fallback,
     completion_message_text,
-    gemini_configured,
-    gemini_lite_model,
+    ollama_configured,
 )
+from server.notes_json import normalize_notes, raw_json_parses
 from server.plain_text import (
     PLAIN_TEXT_NOTES_RULE,
     PLAIN_TEXT_OUTPUT_RULE,
     PLAIN_TEXT_TRANSLATE_RULE,
+    TRANSLATE_FAITHFUL_RULE,
     PlainTextSanitizer,
 )
 from server.meeting_lines import (
@@ -245,21 +246,14 @@ ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_CONFIG_PATH = ROOT / "config.json"
 WEB_DIST = ROOT / "web" / "dist"
 
-# Text answers go to Gemini first (server/gemini_llm.py, native API with Google
-# Search grounding); these OpenAI-compatible endpoints are the session client,
-# i.e. the fallback (DeepSeek official by default) and the pinned Think path.
-# "gemini" is listed so a deployment may also advertise a Gemini model as the
-# session model; it then runs on Gemini's OpenAI-compatible endpoint (no grounding).
+# Text answers go to Ollama first (server/ollama_llm.py); these OpenAI-compatible
+# endpoints are the session client, i.e. the fallback (DeepSeek official by
+# default) and the pinned Think path.
 PROVIDER_ENDPOINTS = {
     "deepseek": "https://api.deepseek.com",
-    "gemini": "https://generativelanguage.googleapis.com/v1beta/openai",
     "openrouter": "https://openrouter.ai/api/v1",
 }
-PROVIDER_KEY = {
-    "deepseek": "DEEPSEEK_API_KEY",
-    "gemini": "GEMINI_API_KEY",
-    "openrouter": "OPENROUTER_API_KEY",
-}
+PROVIDER_KEY = {"deepseek": "DEEPSEEK_API_KEY", "openrouter": "OPENROUTER_API_KEY"}
 
 _STT_HALLUCINATIONS = (
     "thank you for watching", "thanks for watching", "thanks for listening",
@@ -309,7 +303,7 @@ def _ratio(a: str, b: str) -> float:
 
 
 def load_all_keys() -> dict[str, str]:
-    names = ["DEEPSEEK_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY", "ASSEMBLYAI_API_KEY"]
+    names = ["DEEPSEEK_API_KEY", "OPENROUTER_API_KEY", "ASSEMBLYAI_API_KEY"]
     keys: dict[str, str] = {}
     # Test/e2e harnesses set NOD_SKIP_DOTENV so the repo's real .env (which
     # load_all_keys reads FIRST — env vars are only a fallback) can never leak
@@ -966,13 +960,11 @@ def _thinking_off(kwargs: dict[str, Any], provider: str) -> None:
     """Explicitly disable thinking on the session (fallback) client.
 
     Flash models spend the output budget on thoughts otherwise and the visible
-    answer is truncated. Gemini's native call (server/gemini_llm.py) sets
-    ``thinkingBudget: 0`` itself; this covers the OpenAI-compatible client.
+    answer is truncated. The Ollama path sets ``reasoning_effort: none`` itself
+    (server/ollama_llm.py); this covers the OpenAI-compatible fallback client.
     """
     if provider == "deepseek":
         kwargs["extra_body"] = {"thinking": {"type": "disabled"}}
-    elif provider == "gemini":
-        kwargs["reasoning_effort"] = "none"
 
 
 def _close_llm_stream(stream) -> None:
@@ -1506,14 +1498,9 @@ class Pipeline:
     def key_status(self) -> dict[str, bool]:
         return {
             "has_llm": bool(
-                (
-                    self._keys.get("OPENROUTER_API_KEY")
-                    or self._keys.get("DEEPSEEK_API_KEY")
-                    or self._keys.get("GEMINI_API_KEY")
-                    or ""
-                ).strip()
+                (self._keys.get("OPENROUTER_API_KEY") or self._keys.get("DEEPSEEK_API_KEY") or "").strip()
             )
-            or gemini_configured(),
+            or ollama_configured(),
             "has_stt": bool(self.assemblyai_key()),
         }
 
@@ -1609,10 +1596,9 @@ class Pipeline:
                 temperature=0.1,
             )
             _thinking_off(kwargs, self._provider)
-            resp = chat_completions_with_gemini_fallback(
+            resp = chat_completions_with_ollama_fallback(
                 kwargs=kwargs,
-                timeout=GEMINI_NON_STREAM_TIMEOUT_S,
-                model=gemini_lite_model(),
+                ollama_timeout=OLLAMA_NON_STREAM_TIMEOUT_S,
                 fallback=lambda: self.client.with_options(timeout=8.0).chat.completions.create(**kwargs),
             )
             out = ""
@@ -1659,10 +1645,9 @@ class Pipeline:
             temperature=0.0,
         )
         _thinking_off(kwargs, self._provider)
-        resp = chat_completions_with_gemini_fallback(
+        resp = chat_completions_with_ollama_fallback(
             kwargs=kwargs,
-            timeout=GEMINI_NON_STREAM_TIMEOUT_S,
-            model=gemini_lite_model(),
+            ollama_timeout=OLLAMA_NON_STREAM_TIMEOUT_S,
             fallback=lambda: self.client.with_options(timeout=timeout).chat.completions.create(**kwargs),
         )
         out = ""
@@ -1811,6 +1796,7 @@ class Pipeline:
                         "If the line ends mid-sentence (no terminal punctuation, or ends with a preposition / article / conjunction / auxiliary), translate only what is there and end the translation without terminal punctuation. Never complete, guess, or round off the sentence. "
                         "If the line is already in the target language, return it unchanged. "
                         "Allowed targets: Chinese, English, Japanese, Italian, Spanish, French, German, Portuguese.\n"
+                        + TRANSLATE_FAITHFUL_RULE
                         + PLAIN_TEXT_TRANSLATE_RULE
                     ),
                 },
@@ -1885,6 +1871,10 @@ class Pipeline:
                         "evidence = the short quote that proves it. Never infer a name from topic, role, or context. "
                         "Empty array when nobody is named.\n"
                         "Use empty arrays when the transcript has nothing for that key. Do not invent.\n"
+                        "Output one single valid JSON object. Do NOT put a comma after the last item "
+                        "of an object or array. Only include a speakers entry when `name` is non-empty; "
+                        "otherwise use \"speakers\": []. Every string value must be double-quoted. "
+                        "`summary` must be a non-empty string.\n"
                         + PLAIN_TEXT_NOTES_RULE
                         + out_rule
                     ),
@@ -1938,6 +1928,134 @@ class Pipeline:
             {"role": "system", "content": sys_msg},
             {"role": "user", "content": f"Question: {question}\n\n{lang_line}\n\nAnswer:"},
         ]
+
+    def _generate_notes_validated(
+        self,
+        *,
+        messages: list[dict],
+        model: str,
+        max_tokens: int,
+        answer_client: Any,
+        qid: str,
+        seq: int,
+        t0: float,
+        llm: dict,
+    ) -> tuple[str, tuple[int, int] | None] | None:
+        """Notes only: buffer, validate/repair, then emit ONE JSON chunk.
+
+        Never lets unparseable model text reach the client. The attempt ladder stops
+        at the first valid object: Ollama, one Ollama repair retry, then DeepSeek.
+        """
+        retry_rule = (
+            "Your previous reply was not valid JSON. Return strictly valid JSON: "
+            "double-quoted keys, no trailing commas, no comments, no text outside the object."
+        )
+
+        def build_kwargs(**overrides: Any) -> dict[str, Any]:
+            kw: dict[str, Any] = dict(
+                model=model,
+                messages=messages,
+                max_tokens=max_tokens,
+                stream=True,
+                stream_options={"include_usage": True},
+                response_format={"type": "json_object"},
+            )
+            if not str(model).startswith(("o1", "o3")):
+                kw["temperature"] = llm.get("temperature", 0.5)
+            _thinking_off(kw, self._provider)
+            kw.update(overrides)
+            return kw
+
+        retry_messages: list[dict] = []
+        retry_injected = False
+        for msg in messages:
+            row = dict(msg)
+            if not retry_injected and row.get("role") == "system":
+                row["content"] = str(row.get("content") or "") + "\n\n" + retry_rule
+                retry_injected = True
+            retry_messages.append(row)
+        if not retry_injected:
+            retry_messages.insert(0, {"role": "system", "content": retry_rule})
+
+        answer = ""
+        last_err: Exception | None = None
+        total_in = 0
+        total_out = 0
+        saw_usage = False
+
+        for attempt in (1, 2, 3):
+            if seq != self._gen_seq or self._cancel.is_set():
+                self.emit({"type": "done", "id": qid, "stt": 0, "llm": round(time.time() - t0, 2), "ok": False})
+                return None
+            text = ""
+            stream = None
+            last_err = None
+            try:
+                if attempt == 1:
+                    kwargs = build_kwargs()
+                elif attempt == 2:
+                    kwargs = build_kwargs(messages=retry_messages, temperature=0.2)
+                else:
+                    kwargs = build_kwargs(messages=retry_messages)
+                if attempt <= 2:
+                    stream = chat_completions_with_ollama_fallback(
+                        kwargs=kwargs,
+                        ollama_timeout=OLLAMA_STREAM_DEFAULT_READ_S,
+                        fallback=lambda kw=kwargs: answer_client.chat.completions.create(**kw),
+                    )
+                else:
+                    stream = answer_client.chat.completions.create(**kwargs)
+                with self._stream_lock():
+                    self._stream = stream
+                for ch in stream:
+                    if seq != self._gen_seq or self._cancel.is_set():
+                        self.emit({"type": "done", "id": qid, "stt": 0, "llm": round(time.time() - t0, 2), "ok": False})
+                        return None
+                    got = llm_usage_from_chunk(ch)
+                    if got is not None:
+                        total_in += got[0]
+                        total_out += got[1]
+                        saw_usage = True
+                    if not ch.choices:
+                        continue
+                    piece = getattr(ch.choices[0].delta, "content", None) or ""
+                    if piece:
+                        text += piece
+                normalized = normalize_notes(text)
+                ok = normalized is not None
+                repaired = int(ok and not raw_json_parses(text))
+                logging.getLogger("nod").info(
+                    "notes_json attempt=%d ok=%d repaired=%d chars=%d",
+                    attempt, int(ok), repaired, len(text),
+                )
+                if ok:
+                    answer = normalized
+                    break
+            except Exception as e:
+                last_err = e
+                logging.getLogger("nod").info(
+                    "notes_json attempt=%d ok=0 repaired=0 chars=%d",
+                    attempt, len(text),
+                )
+                if seq != self._gen_seq or self._cancel.is_set():
+                    self.emit({"type": "done", "id": qid, "stt": 0, "llm": round(time.time() - t0, 2), "ok": False})
+                    return None
+            finally:
+                with self._stream_lock():
+                    if getattr(self, "_stream", None) is stream:
+                        self._stream = None
+                _close_llm_stream(stream)
+
+        if not answer:
+            self.emit({
+                "type": "error",
+                "id": qid,
+                "text": _friendly_gen_error(last_err) if last_err is not None else "Generation failed. Please try again.",
+            })
+            self.emit({"type": "done", "id": qid, "stt": 0, "llm": round(time.time() - t0, 2), "ok": False})
+            return None
+        usage = (total_in, total_out) if saw_usage else None
+        return answer, usage
 
     def process_text(
         self,
@@ -2016,7 +2134,6 @@ class Pipeline:
             max_tokens = max(max_tokens, 800)
         answer = ""
         stream_usage: tuple[int, int] | None = None
-        search_queries = 0
         # #182: Think looks the question up ONCE, here — before the model call and
         # only for a question that was actually submitted. Never per partial, never
         # on a timer, and the outcome (including "found nothing" / "failed") is what
@@ -2055,7 +2172,23 @@ class Pipeline:
         # the session's own provider/model.
         answer_client, model, think_pinned = self._answer_target(think=think, images=images)
         last_err: Exception | None = None
-        for attempt in range(2):
+        notes_path = mode == "notes" and not think_pinned and not images
+        if notes_path:
+            notes_out = self._generate_notes_validated(
+                messages=messages,
+                model=model,
+                max_tokens=max_tokens,
+                answer_client=answer_client,
+                qid=qid,
+                seq=seq,
+                t0=t0,
+                llm=llm,
+            )
+            if notes_out is None:
+                return
+            answer, stream_usage = notes_out
+            self.emit({"type": "chunk", "id": qid, "text": answer})
+        for attempt in range(0 if notes_path else 2):
             if seq != self._gen_seq or self._cancel.is_set():
                 self.emit({"type": "done", "id": qid, "stt": 0, "llm": round(time.time() - t0, 2), "ok": False})
                 return
@@ -2083,20 +2216,27 @@ class Pipeline:
                 if think_pinned:
                     # Think stays exactly as specified (#182): DeepSeek thinking mode
                     # on the pinned client, evidence from the Parallel lookup above.
-                    # It never goes through Gemini.
+                    # It never goes through Ollama.
+                    stream = answer_client.chat.completions.create(**kwargs)
+                elif images:
+                    # Ollama deepseek is text-only; image questions use the session
+                    # VISION_MODEL client directly, as the DeepSeek fallback did.
                     stream = answer_client.chat.completions.create(**kwargs)
                 else:
-                    # Gemini first, DeepSeek (session client) before the first token.
-                    # Google Search grounding for Q&A text only — never translation,
-                    # notes or image questions (#370 review).
-                    stream = chat_completions_with_gemini_fallback(
-                        kwargs=kwargs,
-                        timeout=(
-                            GEMINI_STREAM_TRANSLATE_READ_S
-                            if mode == "translate"
-                            else GEMINI_STREAM_DEFAULT_READ_S
+                    # Ollama first, DeepSeek (session client) before the first token.
+                    # Web search for Q&A text only — never translation, notes or
+                    # image questions.
+                    stream = chat_completions_with_ollama_fallback(
+                        kwargs=(
+                            {**kwargs, "ollama_web_tools": True}
+                            if mode in OLLAMA_WEB_TOOL_MODES
+                            else kwargs
                         ),
-                        grounding=(not images and mode in GROUNDED_MODES),
+                        ollama_timeout=(
+                            OLLAMA_STREAM_TRANSLATE_READ_S
+                            if mode == "translate"
+                            else OLLAMA_STREAM_DEFAULT_READ_S
+                        ),
                         fallback=lambda: answer_client.chat.completions.create(**kwargs),
                     )
                 with self._stream_lock():
@@ -2152,7 +2292,6 @@ class Pipeline:
                         answer += tail
                         self.emit({"type": "chunk", "id": qid, "text": tail})
                         n_chunks += 1
-                search_queries = int(getattr(stream, "search_queries", 0) or 0)
                 if not answer and reasoning and not think:
                     # Pre-existing safety net for an empty body. It is deliberately
                     # NOT used on a Think answer: dumping the chain of thought into
@@ -2224,7 +2363,6 @@ class Pipeline:
                     stream_usage,
                     # #182: a Think answer persists the sources it actually used.
                     sources=think_search.sources_payload(think_outcome) if think_outcome is not None else None,
-                    search_queries=search_queries,
                 )
             except Exception:
                 logging.getLogger("nod").exception("usage accounting failed")
@@ -2457,12 +2595,11 @@ class Pipeline:
         internal: bool,
         stream_usage: tuple[int, int] | None = None,
         sources: dict | None = None,
-        search_queries: int = 0,
     ) -> None:
         from server.meter import consume_llm, save_history, update_history_text
 
         inp, out = resolve_llm_usage(stream_usage, t, answer)
-        ok, snap = consume_llm(self.user_id, self.usage_session_id, inp, out, search_queries=search_queries)
+        ok, snap = consume_llm(self.user_id, self.usage_session_id, inp, out)
         self.emit({"type": "quota", **snap})
         kind_q = "transcript" if mode == "translate" else "question"
         if not internal:

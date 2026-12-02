@@ -1,4 +1,4 @@
-"""Async LLM titles (Gemini flash-lite, DeepSeek fallback) for kept Meeting History. Keep never waits on this."""
+"""Async LLM titles (Ollama, DeepSeek fallback) for kept Meeting History. Keep never waits on this."""
 
 from __future__ import annotations
 
@@ -163,19 +163,18 @@ def generate_history_title(user_id: str, session_id: str, complete) -> str:
 
 
 def _default_complete(messages: list[dict[str, str]]):
-    """Gemini flash-lite (no grounding, thinking off) first; DeepSeek official as fallback."""
+    """Ollama (thinking off) first; DeepSeek official as fallback."""
     from openai import OpenAI
 
-    from server.gemini_llm import (
-        GEMINI_NON_STREAM_TIMEOUT_S,
-        chat_completions_with_gemini_fallback,
-        gemini_configured,
-        gemini_lite_model,
+    from server.ollama_llm import (
+        OLLAMA_NON_STREAM_TIMEOUT_S,
+        chat_completions_with_ollama_fallback,
+        ollama_configured,
     )
     from server.settings import THINK_LLM_MODEL
 
     key = (os.environ.get("DEEPSEEK_API_KEY") or "").strip()
-    if not key and not gemini_configured():
+    if not key and not ollama_configured():
         raise RuntimeError("no_llm_key")
 
     def _deepseek_create():
@@ -199,10 +198,9 @@ def _default_complete(messages: list[dict[str, str]]):
         "temperature": 0.2,
         "stream": False,
     }
-    return chat_completions_with_gemini_fallback(
+    return chat_completions_with_ollama_fallback(
         kwargs=kwargs,
-        timeout=GEMINI_NON_STREAM_TIMEOUT_S,
-        model=gemini_lite_model(),
+        ollama_timeout=OLLAMA_NON_STREAM_TIMEOUT_S,
         fallback=_deepseek_create,
     )
 

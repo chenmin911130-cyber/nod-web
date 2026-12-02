@@ -2,7 +2,7 @@
 card, the iOS/Capacitor wrap of that UI, and the Watch ``Text(...)``.
 
 None of those clients render markdown, so models must not emit it. The
-system-prompt constant is the primary control (Gemini and the DeepSeek
+system-prompt constant is the primary control (Ollama and the DeepSeek
 fallback share ``Pipeline._build_messages``). ``PlainTextSanitizer`` is a
 hold-back cleaner for leftover markers on a streamed body; it is not used
 on the notes JSON stream, which must stay valid JSON.
@@ -28,6 +28,12 @@ PLAIN_TEXT_OUTPUT_RULE = (
 PLAIN_TEXT_TRANSLATE_RULE = (
     "OUTPUT FORMAT (hard rule): Plain text only — no markdown, no ** or * "
     "emphasis, no # headings, no backticks. Output only the translation."
+)
+
+TRANSLATE_FAITHFUL_RULE = (
+    "Translate the WHOLE line faithfully; never shorten, summarize, or drop clauses. "
+    "Direction words must keep their meaning: 往后翻 / 向后翻 / 翻下一页 means advance to the NEXT page or slide (forward), "
+    "往前翻 / 翻回去 / 上一页 means go BACK to the previous one. Never swap them.\n"
 )
 
 PLAIN_TEXT_NOTES_RULE = (
