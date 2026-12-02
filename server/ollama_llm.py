@@ -8,6 +8,7 @@ import os
 import socket
 import threading
 import time
+from contextlib import contextmanager
 from types import SimpleNamespace
 from typing import Any, Callable, Iterator
 
@@ -165,8 +166,6 @@ class WallClockWatchdog:
 
     def cancel(self) -> None:
         with self._lock:
-            if self._cancelled:
-                return
             self._cancelled = True
         self._stop.set()
         thread = self._thread
@@ -181,48 +180,216 @@ class WallClockWatchdog:
         return self._fired.is_set()
 
 
-def _abort_http(client: Any, response: Any = None) -> None:
-    """Force an in-flight request to fail from another thread; never raise.
+_CLIENT_HOOKS_LOCK = threading.Lock()
 
-    ``socket.close()`` on its own does not wake a thread blocked in ``recv()`` /
-    ``send()`` on Linux; ``shutdown()`` does. httpcore keeps the live connection in
-    the pool while it is in use, so walk the pinned httpx/httpcore objects, shut the
-    socket down, then close the response/client.
+
+def _shutdown_socket(sock: Any) -> None:
+    """Wake any thread blocked in ``poll()``/``recv()``/``send()`` without closing the fd.
+
+    Never call ``sock.close()`` (or ``response.close()`` / ``client.close()``) from a
+    watchdog thread: on macOS/POSIX, closing a file descriptor concurrently while another
+    thread is entering or blocked in ``poll()`` inside ``socket.recv()`` races with the
+    wakeup and can leave the reader stuck until the full socket timeout expires.
+    ``shutdown(SHUT_RDWR)`` wakes ``poll()``/``recv()`` deterministically; the consumer
+    thread closes the socket/response/client as it unwinds.
     """
+    if sock is None:
+        return
     try:
-        transport = getattr(client, "_transport", None)
-        pool = getattr(transport, "_pool", None)
+        sock.shutdown(socket.SHUT_RDWR)
+    except OSError:
+        pass
+    except Exception:
+        pass
+
+
+def _socket_from_network_stream(stream: Any) -> Any:
+    getter = getattr(stream, "get_extra_info", None)
+    if not callable(getter):
+        return None
+    try:
+        return getter("socket")
+    except Exception:
+        return None
+
+
+def _sockets_from_pool(pool: Any, *, match_request: Any = None) -> list[Any]:
+    found: list[Any] = []
+    if pool is None:
+        return found
+    try:
+        if match_request is not None:
+            for pr in list(getattr(pool, "_requests", None) or []):
+                if getattr(pr, "request", None) is not match_request:
+                    continue
+                conn = getattr(pr, "connection", None)
+                inner = getattr(conn, "_connection", None) if conn is not None else None
+                stream = getattr(inner, "_network_stream", None) if inner is not None else None
+                sock = _socket_from_network_stream(stream)
+                if sock is not None:
+                    found.append(sock)
+            return found
         for conn in list(getattr(pool, "_connections", None) or []):
             inner = getattr(conn, "_connection", None)
             stream = getattr(inner, "_network_stream", None) if inner is not None else None
-            getter = getattr(stream, "get_extra_info", None)
-            if not callable(getter):
-                continue
-            try:
-                sock = getter("socket")
-            except Exception:
-                sock = None
-            if sock is None:
-                continue
-            try:
-                sock.shutdown(socket.SHUT_RDWR)
-            except OSError:
-                pass
-            try:
-                sock.close()
-            except OSError:
-                pass
+            sock = _socket_from_network_stream(stream)
+            if sock is not None:
+                found.append(sock)
     except Exception:
         pass
+    return found
+
+
+def _abort_http(client: Any, response: Any = None) -> None:
+    """Force an in-flight request to wake and fail from another thread; never raise.
+
+    Only calls ``shutdown(SHUT_RDWR)`` on active sockets (never ``close()``) so we
+    cannot trigger the cross-thread ``poll()``+``close()`` race; the consumer thread
+    closes the response and client in its unwind path.
+    """
     if response is not None:
         try:
-            response.close()
+            ext = getattr(response, "extensions", None)
+            if isinstance(ext, dict):
+                _shutdown_socket(_socket_from_network_stream(ext.get("network_stream")))
         except Exception:
             pass
     try:
-        client.close()
+        transport = getattr(client, "_transport", None)
+        pool = getattr(transport, "_pool", None)
+        for sock in _sockets_from_pool(pool):
+            _shutdown_socket(sock)
     except Exception:
         pass
+
+
+class HttpAbortController:
+    """Deterministically track and shut down sockets for one HTTP request."""
+
+    def __init__(
+        self,
+        *,
+        pool: Any = None,
+        fallback_client: Any = None,
+        abort_retries: bool = False,
+        label: str = "http",
+    ) -> None:
+        self._lock = threading.Lock()
+        self._aborted = False
+        self._sockets: set[Any] = set()
+        self._pool = pool
+        self._fallback_client = fallback_client
+        self._abort_retries = abort_retries
+        self._label = label
+
+    @property
+    def aborted(self) -> bool:
+        with self._lock:
+            return self._aborted
+
+    @property
+    def has_sockets(self) -> bool:
+        with self._lock:
+            return bool(self._sockets)
+
+    def stop_aborting_retries(self) -> None:
+        with self._lock:
+            self._abort_retries = False
+
+    def register_socket(self, sock: Any) -> None:
+        if sock is None:
+            return
+        with self._lock:
+            self._sockets.add(sock)
+            already_aborted = self._aborted
+        if already_aborted:
+            _shutdown_socket(sock)
+
+    def register_response(self, response: Any) -> None:
+        if response is None:
+            return
+        inner = getattr(response, "response", None)
+        for target in (response, inner):
+            if target is None:
+                continue
+            ext = getattr(target, "extensions", None)
+            if isinstance(ext, dict):
+                self.register_socket(_socket_from_network_stream(ext.get("network_stream")))
+
+    def trace(self, name: str, info: dict[str, Any]) -> None:
+        if name in ("connection.connect_tcp.complete", "connection.start_tls.complete"):
+            self.register_socket(_socket_from_network_stream(info.get("return_value")))
+            return
+        if name.endswith(".send_request_headers.started"):
+            if self._pool is not None:
+                for sock in _sockets_from_pool(self._pool, match_request=info.get("request")):
+                    self.register_socket(sock)
+            if self.aborted:
+                raise TimeoutError(f"{self._label} budget exceeded")
+            return
+        if not self.aborted:
+            return
+        if name in ("connection.connect_tcp.started", "connection.start_tls.started"):
+            raise TimeoutError(f"{self._label} budget exceeded")
+        with self._lock:
+            abort_retries = self._abort_retries
+        if abort_retries and name.endswith(".response_closed.complete"):
+            raise TimeoutError(f"{self._label} budget exceeded")
+
+    def attach_request(self, request: Any) -> None:
+        ext = getattr(request, "extensions", None)
+        if not isinstance(ext, dict):
+            return
+        prev = ext.get("trace")
+        if callable(prev):
+            def _chained(name: str, info: dict[str, Any]) -> None:
+                self.trace(name, info)
+                prev(name, info)
+            ext["trace"] = _chained
+        else:
+            ext["trace"] = self.trace
+
+    @contextmanager
+    def attach_client_hook(self, client: Any) -> Iterator[None]:
+        """Attach a thread-scoped request hook on a shared OpenAI/httpx client."""
+        http_client = client.__dict__.get("_client", client) if hasattr(client, "__dict__") else client
+        hooks = (
+            http_client.__dict__.get("_event_hooks")
+            if hasattr(http_client, "__dict__")
+            else None
+        )
+        if not (isinstance(hooks, dict) and isinstance(hooks.get("request"), list)):
+            yield
+            return
+        transport = http_client.__dict__.get("_transport")
+        pool = getattr(transport, "_pool", None) if transport is not None else None
+        if pool is not None and self._pool is None:
+            self._pool = pool
+        caller_tid = threading.get_ident()
+
+        def _request_hook(req: Any) -> None:
+            if threading.get_ident() != caller_tid:
+                return
+            if self.aborted:
+                raise TimeoutError(f"{self._label} budget exceeded")
+            self.attach_request(req)
+
+        with _CLIENT_HOOKS_LOCK:
+            hooks["request"] = [*hooks["request"], _request_hook]
+        try:
+            yield
+        finally:
+            with _CLIENT_HOOKS_LOCK:
+                hooks["request"] = [h for h in hooks["request"] if h is not _request_hook]
+
+    def abort(self) -> None:
+        with self._lock:
+            self._aborted = True
+            socks = list(self._sockets)
+        for sock in socks:
+            _shutdown_socket(sock)
+        if self._fallback_client is not None:
+            _abort_http(self._fallback_client)
 
 
 def _ns_usage(data: dict[str, Any] | None) -> Any | None:
@@ -476,40 +643,20 @@ def _ollama_open_sse_stream(
     # 15 s is the request-level read timeout for the whole life of the response.
     # ``ollama_timeout`` is only the first-content-token wall-clock budget, enforced
     # by the watchdog below; SSE keepalives do not reset it.
-    client = httpx.Client(timeout=_httpx_timeout(OLLAMA_STREAM_INTER_CHUNK_READ_S))
-    hold: dict[str, Any] = {"response": None}
+    budgets = [b for b in (OLLAMA_CONNECT_TIMEOUT_S, ollama_timeout, total_budget_s) if b is not None]
+    connect_s = max(0.05, min(budgets))
+    client = httpx.Client(
+        timeout=_httpx_timeout(OLLAMA_STREAM_INTER_CHUNK_READ_S, connect_s=connect_s)
+    )
+    pool = getattr(getattr(client, "_transport", None), "_pool", None)
+    controller = HttpAbortController(pool=pool, fallback_client=client, label="ollama")
 
-    def _abort() -> None:
-        _abort_http(client, hold["response"])
-
-    first = WallClockWatchdog(ollama_timeout, _abort, label="ollama-first-token").start()
+    first = WallClockWatchdog(ollama_timeout, controller.abort, label="ollama-first-token").start()
     total = (
-        WallClockWatchdog(total_budget_s, _abort, label="ollama-total").start()
+        WallClockWatchdog(total_budget_s, controller.abort, label="ollama-total").start()
         if total_budget_s is not None
         else None
     )
-    try:
-        res = client.send(
-            client.build_request("POST", ollama_chat_url(), headers=headers, json=body),
-            stream=True,
-        )
-        hold["response"] = res
-    except BaseException:
-        first.cancel()
-        if total is not None:
-            total.cancel()
-        try:
-            client.close()
-        except Exception:
-            pass
-        raise
-    if res.status_code == 429 or res.status_code >= 400:
-        first.cancel()
-        if total is not None:
-            total.cancel()
-        res.close()
-        client.close()
-        raise httpx.HTTPStatusError(f"ollama http {res.status_code}", request=res.request, response=res)
 
     def _watchdog_exc(exc: BaseException | None) -> BaseException | None:
         if total is not None and total.fired:
@@ -520,13 +667,52 @@ def _ollama_open_sse_stream(
             return httpx.ReadTimeout("ollama first-token budget exceeded")
         return exc
 
+    try:
+        req = client.build_request("POST", ollama_chat_url(), headers=headers, json=body)
+        controller.attach_request(req)
+        res = client.send(req, stream=True)
+        controller.register_response(res)
+    except BaseException as exc:
+        first.cancel()
+        if total is not None:
+            total.cancel()
+        try:
+            client.close()
+        except Exception:
+            pass
+        mapped = _watchdog_exc(exc)
+        if mapped is exc:
+            raise
+        raise mapped from exc
+    if res.status_code == 429 or res.status_code >= 400:
+        first.cancel()
+        if total is not None:
+            total.cancel()
+        res.close()
+        client.close()
+        raise httpx.HTTPStatusError(f"ollama http {res.status_code}", request=res.request, response=res)
+    early_exc = _watchdog_exc(None)
+    if early_exc is not None:
+        first.cancel()
+        if total is not None:
+            total.cancel()
+        res.close()
+        client.close()
+        raise early_exc
+
     def _iter() -> Iterator[Any]:
         try:
             for chunk in _iter_ollama_sse(res, saw_content=_saw):
                 if _chunk_has_content_token(chunk):
                     saw["v"] = True
                     first.cancel()
+                w_exc = _watchdog_exc(None)
+                if w_exc is not None:
+                    raise w_exc
                 yield chunk
+            w_exc = _watchdog_exc(None)
+            if w_exc is not None:
+                raise w_exc
         except BaseException as exc:
             mapped = _watchdog_exc(exc)
             if mapped is exc:
@@ -682,6 +868,13 @@ class _OllamaWebToolsStream:
             self._start_fallback(exc.__class__.__name__, exc)
 
     def _close_holds(self) -> None:
+        if not self._using_fallback and self._inner is not None:
+            close_inner = getattr(self._inner, "close", None)
+            if callable(close_inner):
+                try:
+                    close_inner()
+                except Exception:
+                    pass
         if self._hold_response is not None:
             try:
                 self._hold_response.close()
@@ -828,6 +1021,8 @@ class _OllamaOrFallbackStream:
         self._active_iter: Iterator[Any] | None = None
         self._first_watchdog: WallClockWatchdog | None = None
         self._total_watchdog: WallClockWatchdog | None = None
+        self._abort_controller: HttpAbortController | None = None
+        self._owner_tid: int | None = None
         self._t0 = time.monotonic()
         self._ttft_ms: int | None = None
         self._done_logged = False
@@ -856,6 +1051,10 @@ class _OllamaOrFallbackStream:
         return exc
 
     def _abort_ollama(self) -> None:
+        controller = self._abort_controller
+        if controller is not None:
+            controller.abort()
+            return
         client = self._ollama_client
         if client is None:
             return
@@ -883,26 +1082,38 @@ class _OllamaOrFallbackStream:
         }
         body = dict(self._payload)
         body["stream"] = True
+        self._owner_tid = threading.get_ident()
         # The request-level read timeout is the 15 s inter-chunk budget for the whole
         # response, not the first-token budget: httpcore reads it once, before its
         # read loop. First-token is enforced by the wall-clock watchdog below.
         # For ask/default streams the effective no-bytes wait before the first token
         # is min(OLLAMA_STREAM_DEFAULT_READ_S, 15 s); keepalive bytes extend it up to
         # the full 25 s wall-clock budget.
-        client = httpx.Client(timeout=_httpx_timeout(OLLAMA_STREAM_INTER_CHUNK_READ_S))
+        budgets = [
+            b
+            for b in (OLLAMA_CONNECT_TIMEOUT_S, self._ollama_timeout, self._total_budget_s)
+            if b is not None
+        ]
+        connect_s = max(0.05, min(budgets))
+        client = httpx.Client(
+            timeout=_httpx_timeout(OLLAMA_STREAM_INTER_CHUNK_READ_S, connect_s=connect_s)
+        )
         self._ollama_client = client
+        pool = getattr(getattr(client, "_transport", None), "_pool", None)
+        controller = HttpAbortController(pool=pool, fallback_client=client, label="ollama")
+        self._abort_controller = controller
         self._first_watchdog = WallClockWatchdog(
-            self._ollama_timeout, self._abort_ollama, label="ollama-first-token"
+            self._ollama_timeout, controller.abort, label="ollama-first-token"
         ).start()
         if self._total_budget_s is not None:
             self._total_watchdog = WallClockWatchdog(
-                self._total_budget_s, self._abort_ollama, label="ollama-total"
+                self._total_budget_s, controller.abort, label="ollama-total"
             ).start()
         try:
-            res = client.send(
-                client.build_request("POST", ollama_chat_url(), headers=headers, json=body),
-                stream=True,
-            )
+            req = client.build_request("POST", ollama_chat_url(), headers=headers, json=body)
+            controller.attach_request(req)
+            res = client.send(req, stream=True)
+            controller.register_response(res)
         except BaseException:
             self._cancel_watchdogs()
             self._close_ollama()
@@ -914,6 +1125,11 @@ class _OllamaOrFallbackStream:
             self._ollama_client = None
             raise httpx.HTTPStatusError(f"ollama http {res.status_code}", request=res.request, response=res)
         self._ollama_response = res
+        early_exc = self._watchdog_exc()
+        if early_exc is not None:
+            self._cancel_watchdogs()
+            self._close_ollama()
+            raise early_exc
         self._ollama_iter = _iter_ollama_sse(res, saw_content=self._saw_content_fn)
         self._active_iter = self._ollama_iter
 
@@ -946,6 +1162,7 @@ class _OllamaOrFallbackStream:
             except StopIteration:
                 watchdog_exc = self._watchdog_exc()
                 self._cancel_watchdogs()
+                self._close_ollama()
                 if watchdog_exc is not None:
                     if not self._using_fallback and not self._saw_content:
                         self._start_fallback(watchdog_exc.__class__.__name__, watchdog_exc)
@@ -962,6 +1179,7 @@ class _OllamaOrFallbackStream:
                     self._start_fallback(mapped.__class__.__name__, mapped)
                     continue
                 self._cancel_watchdogs()
+                self._close_ollama()
                 if mapped is exc:
                     raise
                 raise mapped from exc
@@ -972,6 +1190,14 @@ class _OllamaOrFallbackStream:
                 self._saw_content = True
                 if self._first_watchdog is not None:
                     self._first_watchdog.cancel()
+            watchdog_exc = self._watchdog_exc()
+            if watchdog_exc is not None:
+                if not self._using_fallback and not self._saw_content:
+                    self._start_fallback(watchdog_exc.__class__.__name__, watchdog_exc)
+                    continue
+                self._cancel_watchdogs()
+                self._close_ollama()
+                raise watchdog_exc
             return chunk
 
     def _log_done(self) -> None:
@@ -986,8 +1212,11 @@ class _OllamaOrFallbackStream:
         )
 
     def close(self) -> None:
+        if self._abort_controller is not None:
+            self._abort_controller.abort()
         self._cancel_watchdogs()
-        self._close_ollama()
+        if self._owner_tid is None or self._owner_tid == threading.get_ident():
+            self._close_ollama()
         if self._fallback_stream is not None:
             try:
                 close = getattr(self._fallback_stream, "close", None)

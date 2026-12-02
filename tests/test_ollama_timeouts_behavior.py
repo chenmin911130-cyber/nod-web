@@ -833,5 +833,273 @@ class NotesTimeoutBehaviorTests(_Base):
         self.assertLess(elapsed, 0.8 + 1.5)
 
 
+# --- Watchdog abort reliability (repeated + all phases) ---------------------
+
+
+class WatchdogAbortReliabilityTests(_Base):
+    def test_ollama_total_budget_abort_repeated_five_times(self):
+        def trickle(handler):
+            _headers(handler)
+            for i in range(100):
+                _chunk(handler, _ollama_text(str(i)))
+                time.sleep(0.08)
+
+        server = self._server(trickle)
+        self._use_ollama(server)
+        baseline = len(_watchdog_threads())
+        for iteration in range(5):
+            with self.subTest(iteration=iteration):
+                stream, fallback_calls = self._ollama_stream(first_token=0.4, total=0.4)
+                started = time.monotonic()
+                pieces: list[str] = []
+                error: BaseException | None = None
+                try:
+                    for chunk in stream:
+                        pieces.append(chunk.choices[0].delta.content)
+                except BaseException as exc:  # noqa: BLE001 - asserted below
+                    error = exc
+                elapsed = time.monotonic() - started
+                self.assertTrue(pieces)
+                self.assertIsInstance(error, httpx.ReadTimeout)
+                self.assertIn("total budget", str(error))
+                self.assertEqual(fallback_calls, [])
+                self.assertLess(elapsed, 0.4 + 1.5)
+        self.assertEqual(len(_watchdog_threads()), baseline)
+
+    def test_ollama_abort_before_headers_mid_body_and_trickling(self):
+        baseline = len(_watchdog_threads())
+
+        def blackhole(handler):
+            time.sleep(5.0)
+
+        def mid_body_stall(handler):
+            _headers(handler)
+            _chunk(handler, _ollama_text("A"))
+            time.sleep(5.0)
+
+        def trickle(handler):
+            _headers(handler)
+            for i in range(100):
+                _chunk(handler, _ollama_text(str(i)))
+                time.sleep(0.08)
+
+        # (a) Before response headers: _OllamaOrFallbackStream (fallback=None)
+        bh_server = self._server(blackhole)
+        self._use_ollama(bh_server)
+        stream = ollama_llm.chat_completions_with_ollama_fallback(
+            kwargs={"model": "m", "messages": [], "stream": True},
+            ollama_timeout=0.35,
+            fallback=None,
+        )
+        started = time.monotonic()
+        with self.assertRaises(httpx.ReadTimeout) as ctx:
+            next(stream)
+        elapsed = time.monotonic() - started
+        self.assertIn("first-token budget", str(ctx.exception))
+        self.assertLess(elapsed, 0.35 + 1.5)
+
+        # (a2) Before response headers: _ollama_open_sse_stream (web-tools path)
+        started = time.monotonic()
+        with self.assertRaises(httpx.ReadTimeout) as ctx:
+            ollama_llm._ollama_open_sse_stream({"model": "m", "messages": []}, 0.35)
+        elapsed = time.monotonic() - started
+        self.assertIn("first-token budget", str(ctx.exception))
+        self.assertLess(elapsed, 0.35 + 1.5)
+
+        # (b) Mid-body stall under full 15 s inter-chunk read timeout
+        mid_server = self._server(mid_body_stall)
+        self._use_ollama(mid_server)
+        stream, fallback_calls = self._ollama_stream(first_token=0.35, total=0.5)
+        started = time.monotonic()
+        pieces: list[str] = []
+        error: BaseException | None = None
+        try:
+            for chunk in stream:
+                pieces.append(chunk.choices[0].delta.content)
+        except BaseException as exc:  # noqa: BLE001 - asserted below
+            error = exc
+        elapsed = time.monotonic() - started
+        self.assertEqual(pieces, ["A"])
+        self.assertIsInstance(error, httpx.ReadTimeout)
+        self.assertIn("total budget", str(error))
+        self.assertEqual(fallback_calls, [])
+        self.assertLess(elapsed, 0.5 + 1.5)
+
+        # (c) Trickling stream on _ollama_open_sse_stream
+        tr_server = self._server(trickle)
+        self._use_ollama(tr_server)
+        client, response, inner = ollama_llm._ollama_open_sse_stream(
+            {"model": "m", "messages": []}, 0.35, total_budget_s=0.5
+        )
+        started = time.monotonic()
+        pieces = []
+        error = None
+        try:
+            for chunk in inner:
+                pieces.append(chunk.choices[0].delta.content)
+        except BaseException as exc:  # noqa: BLE001 - asserted below
+            error = exc
+        finally:
+            inner.close()
+            response.close()
+            client.close()
+        elapsed = time.monotonic() - started
+        self.assertTrue(pieces)
+        self.assertIsInstance(error, httpx.ReadTimeout)
+        self.assertIn("total budget", str(error))
+        self.assertLess(elapsed, 0.5 + 1.5)
+        self.assertEqual(len(_watchdog_threads()), baseline)
+
+    def test_deepseek_hung_abort_repeated_five_times(self):
+        def blackhole(handler):
+            time.sleep(5.0)
+
+        ollama_server = self._server(blackhole)
+        ds_server = self._server(blackhole)
+        self._use_ollama(ollama_server)
+        baseline = len(_watchdog_threads())
+        for iteration in range(5):
+            with self.subTest(iteration=iteration):
+                client = openai.OpenAI(
+                    api_key="x", base_url=ds_server.base, max_retries=0
+                )
+                events: list[dict] = []
+                pipe = _notes_pipe(events)
+                try:
+                    with mock.patch.multiple(
+                        "server.app",
+                        OLLAMA_NOTES_DEADLINE_S=1.5,
+                        OLLAMA_NOTES_FIRST_TOKEN_S=0.3,
+                        OLLAMA_NOTES_MIN_ATTEMPT_S=0.2,
+                        OLLAMA_NOTES_DEEPSEEK_BUDGET_S=0.4,
+                    ):
+                        started = time.monotonic()
+                        result = _run_validated(pipe, client)
+                        elapsed = time.monotonic() - started
+                finally:
+                    client.close()
+                self.assertIsNone(result)
+                self.assertEqual([e for e in events if e.get("type") == "chunk"], [])
+                self.assertEqual(len([e for e in events if e.get("type") == "error"]), 1)
+                self.assertLess(elapsed, 0.3 + 0.4 + 1.5)
+        self.assertEqual(len(_watchdog_threads()), baseline)
+
+    def test_deepseek_abort_before_headers_mid_body_and_trickling(self):
+        baseline = len(_watchdog_threads())
+
+        def blackhole(handler):
+            time.sleep(5.0)
+
+        def mid_body_stall(handler):
+            _headers(handler)
+            _chunk(handler, _openai_text('{"summary":'))
+            time.sleep(0.3)
+            _chunk(handler, _openai_text('"partial'))
+            time.sleep(5.0)
+
+        def trickle(handler):
+            _headers(handler)
+            for _ in range(50):
+                _chunk(handler, _openai_text("x"))
+                time.sleep(0.08)
+
+        cases = [
+            ("before_headers_no_retry", blackhole, 0),
+            ("before_headers_with_retries", blackhole, 2),
+            ("mid_body_stall", mid_body_stall, 0),
+            ("trickling", trickle, 0),
+        ]
+        for name, script, retries in cases:
+            with self.subTest(case=name):
+                ds_server = self._server(script)
+                client = openai.OpenAI(
+                    api_key="x", base_url=ds_server.base, max_retries=retries
+                )
+                events: list[dict] = []
+                pipe = _notes_pipe(events)
+                try:
+                    with mock.patch("server.app.ollama_configured", return_value=False), mock.patch.multiple(
+                        "server.app",
+                        OLLAMA_NOTES_DEEPSEEK_BUDGET_S=0.5,
+                    ):
+                        started = time.monotonic()
+                        result = _run_validated(pipe, client)
+                        elapsed = time.monotonic() - started
+                finally:
+                    client.close()
+                self.assertIsNone(result)
+                self.assertEqual([e for e in events if e.get("type") == "chunk"], [])
+                self.assertEqual(len([e for e in events if e.get("type") == "error"]), 1)
+                self.assertTrue(
+                    any(e.get("type") == "done" and e.get("ok") is False for e in events)
+                )
+                self.assertLess(elapsed, 0.5 + 1.5)
+        self.assertEqual(len(_watchdog_threads()), baseline)
+
+    def test_deepseek_abort_on_reused_keepalive_connection(self):
+        baseline = len(_watchdog_threads())
+        calls = {"n": 0}
+
+        class KeepAliveHandler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, *_args):
+                pass
+
+            def do_POST(self):
+                length = int(self.headers.get("content-length") or 0)
+                if length:
+                    self.rfile.read(length)
+                calls["n"] += 1
+                if calls["n"] == 1:
+                    payload = (
+                        _openai_text('{"summary":"first","takeaways":[]}')
+                        + "data: [DONE]\n\n"
+                    ).encode()
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/event-stream")
+                    self.send_header("Content-Length", str(len(payload)))
+                    self.send_header("Connection", "keep-alive")
+                    self.end_headers()
+                    self.wfile.write(payload)
+                    self.wfile.flush()
+                    return
+                try:
+                    _headers(self)
+                    _chunk(self, _openai_text('{"summary":'))
+                    time.sleep(5.0)
+                except (BrokenPipeError, ConnectionResetError, OSError):
+                    pass
+                self.close_connection = True
+
+        httpd = ThreadingHTTPServer(("127.0.0.1", 0), KeepAliveHandler)
+        httpd.daemon_threads = True
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        base = f"http://127.0.0.1:{httpd.server_address[1]}/v1"
+        client = openai.OpenAI(api_key="x", base_url=base, max_retries=0)
+        try:
+            with mock.patch("server.app.ollama_configured", return_value=False), mock.patch.multiple(
+                "server.app",
+                OLLAMA_NOTES_DEEPSEEK_BUDGET_S=0.5,
+            ):
+                ok_res = _run_validated(_notes_pipe([]), client)
+                self.assertIsNotNone(ok_res)
+                self.assertEqual(json.loads(ok_res[0])["summary"], "first")
+
+                events: list[dict] = []
+                started = time.monotonic()
+                stalled_res = _run_validated(_notes_pipe(events), client)
+                elapsed = time.monotonic() - started
+            self.assertIsNone(stalled_res)
+            self.assertEqual([e for e in events if e.get("type") == "chunk"], [])
+            self.assertEqual(len([e for e in events if e.get("type") == "error"]), 1)
+            self.assertLess(elapsed, 0.5 + 1.5)
+        finally:
+            client.close()
+            httpd.shutdown()
+            httpd.server_close()
+        self.assertEqual(len(_watchdog_threads()), baseline)
+
+
 if __name__ == "__main__":
     unittest.main()

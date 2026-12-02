@@ -72,6 +72,7 @@ from server.ollama_llm import (
     OLLAMA_STREAM_DEFAULT_READ_S,
     OLLAMA_STREAM_TRANSLATE_READ_S,
     OLLAMA_WEB_TOOL_MODES,
+    HttpAbortController,
     WallClockWatchdog,
     chat_completions_with_ollama_fallback,
     completion_message_text,
@@ -2098,9 +2099,18 @@ class Pipeline:
             # Ollama deadline, so a valid stream is never cut by that deadline.
             deepseek_tried = True
             holder: dict[str, Any] = {"stream": None}
+            ds_abort = HttpAbortController(abort_retries=True, label="notes-deepseek")
+
+            def _abort_deepseek() -> None:
+                ds_abort.abort()
+                # If answer_client is a mock/fake stream without real sockets,
+                # fall back to closing the stream object directly.
+                if not ds_abort.has_sockets:
+                    _close_llm_stream(holder["stream"])
+
             ds_watchdog = WallClockWatchdog(
                 OLLAMA_NOTES_DEEPSEEK_BUDGET_S,
-                lambda: _close_llm_stream(holder["stream"]),
+                _abort_deepseek,
                 label="notes-deepseek",
             ).start()
             try:
@@ -2109,12 +2119,17 @@ class Pipeline:
                 )
                 # Plain float only: an httpx.Timeout object crashed under httpx2
                 # (hotfix #380). It bounds connect/header wait and each read gap.
-                stream = answer_client.chat.completions.create(
-                    **kwargs, timeout=float(OLLAMA_NOTES_DEEPSEEK_BUDGET_S)
-                )
+                with ds_abort.attach_client_hook(answer_client):
+                    stream = answer_client.chat.completions.create(
+                        **kwargs, timeout=float(OLLAMA_NOTES_DEEPSEEK_BUDGET_S)
+                    )
+                ds_abort.stop_aborting_retries()
+                ds_abort.register_response(stream)
                 holder["stream"] = stream
                 with self._stream_lock():
                     self._stream = stream
+                if ds_watchdog.fired:
+                    raise TimeoutError("notes deepseek budget exceeded")
                 for ch in stream:
                     if seq != self._gen_seq or self._cancel.is_set():
                         self.emit({"type": "done", "id": qid, "stt": 0, "llm": round(time.time() - t0, 2), "ok": False})
@@ -2129,8 +2144,8 @@ class Pipeline:
                         if piece:
                             text += piece
                     if ds_watchdog.fired:
-                        # The watchdog also closes the stream; this check covers a
-                        # steady trickle that never blocks long enough to raise.
+                        # The watchdog also shuts down the socket; this check covers
+                        # a steady trickle or buffered chunks after budget expiry.
                         raise TimeoutError("notes deepseek budget exceeded")
                 normalized = normalize_notes(text)
                 ok = normalized is not None
@@ -2144,6 +2159,8 @@ class Pipeline:
                     # (B5: real usage, not an estimate).
                     answer = normalized
                     break
+                if ds_watchdog.fired:
+                    last_err = TimeoutError("notes deepseek budget exceeded")
                 invalid_prev = True
             except Exception as e:
                 if _keep_buffered(text):
