@@ -189,6 +189,12 @@ def test_a1_valid_stream_chunks_sanitized_and_prompt_shape(caplog):
     with caplog.at_level("INFO", logger="nod"):
         sess.dispatch({"type": "translate_text", "id": "txt-a1-1", "text": secret_input, "from": "auto", "to": "zh"})
         _wait_until(lambda: any(e.get("type") == "translate_text_done" and e.get("id") == "txt-a1-1" for e in events))
+        _wait_until(
+            lambda: any(
+                "text_translate id=txt-a1-1 from=auto to=zh" in r.getMessage()
+                for r in list(caplog.records)
+            )
+        )
 
     chunks = [e for e in events if e.get("type") == "translate_text_chunk" and e.get("id") == "txt-a1-1"]
     dones = [e for e in events if e.get("type") == "translate_text_done" and e.get("id") == "txt-a1-1"]
@@ -222,7 +228,7 @@ def test_a1_valid_stream_chunks_sanitized_and_prompt_shape(caplog):
     assert f"Translate only this line:\n{secret_input}" in user_msg
 
     # No user text or translation text in logs.
-    log_blob = "\n".join(r.getMessage() for r in caplog.records)
+    log_blob = "\n".join(r.getMessage() for r in list(caplog.records))
     assert "text_translate id=txt-a1-1 from=auto to=zh" in log_blob
     assert secret_input not in log_blob
     assert "你好世界" not in log_blob
@@ -816,3 +822,102 @@ def test_a14_dispatch_wiring_and_unknown_unchanged():
 
     sess.dispatch({"type": "unknown_xyz_cmd"})
     assert events == [{"type": "error", "text": "Unknown command: unknown_xyz_cmd"}]
+
+
+def test_log_written_before_terminal_done_all_paths(caplog, meter_db):
+    """Every terminal path must log before emitting translate_text_done, preserving chunk->quota->done."""
+    _engine, db_sess = meter_db
+    with mock.patch("server.meter.db_session", db_sess):
+        _add_user(db_sess, "u-logorder", consent=True)
+        streams: list[_FakeStream] = []
+        mode = {"step": "ok"}
+
+        def _create(**kw):
+            step = mode["step"]
+            if step == "ok":
+                return _FakeStream([_chunk("你好"), _chunk(None, usage=(10, 5))])
+            if step == "block":
+                s = _FakeStream([_chunk("第一"), _chunk("第二")], block_after=1)
+                streams.append(s)
+                return s
+            if step == "boom":
+                raise RuntimeError("upstream down")
+            if step == "empty":
+                return _FakeStream([_chunk("<think>hidden</think>")])
+            raise AssertionError(f"unexpected step {step}")
+
+        sess, events, _calls = _make_session(user_id="u-logorder", consent_ok=True, create_fn=_create)
+        logs_at_done: dict[str, list[str]] = {}
+
+        def _recording_emit(ev: dict):
+            if ev.get("type") == "translate_text_done":
+                logs_at_done[ev["id"]] = [r.getMessage() for r in list(caplog.records)]
+            events.append(ev)
+
+        sess.emit = _recording_emit
+
+        def _wait_done_and_log(req_id: str) -> None:
+            _wait_until(
+                lambda: any(e.get("id") == req_id and e.get("type") == "translate_text_done" for e in events)
+            )
+            _wait_until(
+                lambda: any(f"text_translate id={req_id} " in r.getMessage() for r in list(caplog.records))
+            )
+
+        with caplog.at_level("INFO", logger="nod"):
+            # 1. Success path: chunk -> quota -> done, log already present at done.
+            sess.dispatch({"type": "translate_text", "id": "lo-ok", "text": "Hello", "from": "en", "to": "zh"})
+            _wait_done_and_log("lo-ok")
+            assert [e["type"] for e in events] == ["translate_text_chunk", "quota", "translate_text_done"]
+            assert any("text_translate id=lo-ok " in m and "outcome=ok " in m for m in logs_at_done["lo-ok"])
+
+            # 2. Cache hit.
+            sess.dispatch({"type": "translate_text", "id": "lo-cache", "text": "Hello", "from": "en", "to": "zh"})
+            _wait_done_and_log("lo-cache")
+            assert any("text_translate id=lo-cache " in m and "outcome=cached " in m for m in logs_at_done["lo-cache"])
+
+            # 3. Reject path.
+            sess.dispatch({"type": "translate_text", "id": "lo-bad", "text": "Hello", "from": "en", "to": "auto"})
+            _wait_done_and_log("lo-bad")
+            assert any("text_translate id=lo-bad " in m and "outcome=bad_lang " in m for m in logs_at_done["lo-bad"])
+
+            # 4. Cancel path (_cancel_job_locked via cancel).
+            mode["step"] = "block"
+            sess.dispatch({"type": "translate_text", "id": "lo-cancel", "text": "Cancel me", "from": "en", "to": "zh"})
+            _wait_until(lambda: len(streams) == 1 and streams[0].reached_gate.is_set())
+            sess.dispatch({"type": "cancel_translate_text", "id": "lo-cancel"})
+            _wait_done_and_log("lo-cancel")
+            assert any("text_translate id=lo-cancel " in m and "outcome=cancelled " in m for m in logs_at_done["lo-cancel"])
+
+            # 5. Cancel-all path (_cancel_job_locked via cancel_all).
+            sess.dispatch({"type": "translate_text", "id": "lo-call", "text": "Cancel all", "from": "en", "to": "zh"})
+            _wait_until(lambda: len(streams) == 2 and streams[1].reached_gate.is_set())
+            sess.dispatch({"type": "cancel_translate_text"})
+            _wait_done_and_log("lo-call")
+            assert any("text_translate id=lo-call " in m and "outcome=cancelled " in m for m in logs_at_done["lo-call"])
+
+            # 6. In-flight identical-key rebind path (superseded old id + ok new id).
+            sess.dispatch({"type": "translate_text", "id": "lo-rb1", "text": "Rebind me", "from": "en", "to": "zh"})
+            _wait_until(lambda: len(streams) == 3 and streams[2].reached_gate.is_set())
+            sess.dispatch({"type": "translate_text", "id": "lo-rb2", "text": "Rebind me", "from": "en", "to": "zh"})
+            _wait_done_and_log("lo-rb1")
+            assert any("text_translate id=lo-rb1 " in m and "outcome=superseded " in m for m in logs_at_done["lo-rb1"])
+            streams[2].gate.set()
+            _wait_done_and_log("lo-rb2")
+            assert any("text_translate id=lo-rb2 " in m and "outcome=ok " in m for m in logs_at_done["lo-rb2"])
+
+            # 7. Supersede path (_cancel_job_locked via translate) + upstream failure (_fail_job).
+            sess.dispatch({"type": "translate_text", "id": "lo-sup", "text": "Old text", "from": "en", "to": "zh"})
+            _wait_until(lambda: len(streams) == 4 and streams[3].reached_gate.is_set())
+            mode["step"] = "boom"
+            sess.dispatch({"type": "translate_text", "id": "lo-unavail", "text": "New text", "from": "en", "to": "zh"})
+            _wait_done_and_log("lo-sup")
+            _wait_done_and_log("lo-unavail")
+            assert any("text_translate id=lo-sup " in m and "outcome=superseded " in m for m in logs_at_done["lo-sup"])
+            assert any("text_translate id=lo-unavail " in m and "outcome=unavailable " in m for m in logs_at_done["lo-unavail"])
+
+            # 8. Empty answer path.
+            mode["step"] = "empty"
+            sess.dispatch({"type": "translate_text", "id": "lo-empty", "text": "Empty please", "from": "en", "to": "zh"})
+            _wait_done_and_log("lo-empty")
+            assert any("text_translate id=lo-empty " in m and "outcome=failed " in m for m in logs_at_done["lo-empty"])

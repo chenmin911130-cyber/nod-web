@@ -146,12 +146,6 @@ class TextTranslator:
         reason: str,
         t0: float,
     ) -> None:
-        self._emit({
-            "type": "translate_text_done",
-            "id": req_id,
-            "ok": False,
-            "reason": reason,
-        })
         ms = int((time.monotonic() - t0) * 1000)
         _log.info(
             "text_translate id=%s from=%s to=%s chars=%d outcome=%s ms=%d",
@@ -162,12 +156,18 @@ class TextTranslator:
             reason,
             ms,
         )
+        self._emit({
+            "type": "translate_text_done",
+            "id": req_id,
+            "ok": False,
+            "reason": reason,
+        })
 
     def _cancel_job_locked(
         self, job: _Job, reason: str
-    ) -> tuple[Any, tuple[str, str, str, int, str, int] | None]:
+    ) -> tuple[Any, dict[str, Any] | None, tuple[str, str, str, int, str, int] | None]:
         if job.done_sent or job.finished:
-            return None, None
+            return None, None, None
         job.cancelled = True
         job.finished = True
         job.done_sent = True
@@ -177,14 +177,14 @@ class TextTranslator:
         if self._current is job:
             self._current = None
         req_id = job.req_id
-        self._outbox.append({
+        done_ev = {
             "type": "translate_text_done",
             "id": req_id,
             "ok": False,
             "reason": reason,
-        })
+        }
         ms = int((time.monotonic() - job.t0) * 1000)
-        return stream, (req_id, job.from_lang, job.to_lang, len(job.text), reason, ms)
+        return stream, done_ev, (req_id, job.from_lang, job.to_lang, len(job.text), reason, ms)
 
     def _fail_job(
         self,
@@ -193,7 +193,6 @@ class TextTranslator:
         *,
         pre_events: list[dict[str, Any]] | None = None,
     ) -> None:
-        log_info: tuple[str, str, str, int, str, int] | None = None
         with self._lock:
             if job.cancel_event.is_set() or job.done_sent or job.finished:
                 return
@@ -202,19 +201,17 @@ class TextTranslator:
             req_id = job.req_id
             if self._current is job:
                 self._current = None
-            if pre_events:
-                self._outbox.extend(pre_events)
-            self._outbox.append({
-                "type": "translate_text_done",
-                "id": req_id,
-                "ok": False,
-                "reason": reason,
-            })
             ms = int((time.monotonic() - job.t0) * 1000)
             log_info = (req_id, job.from_lang, job.to_lang, len(job.text), reason, ms)
-        self._drain_outbox()
-        if log_info is not None:
-            _log.info("text_translate id=%s from=%s to=%s chars=%d outcome=%s ms=%d", *log_info)
+        _log.info("text_translate id=%s from=%s to=%s chars=%d outcome=%s ms=%d", *log_info)
+        events: list[dict[str, Any]] = list(pre_events) if pre_events else []
+        events.append({
+            "type": "translate_text_done",
+            "id": req_id,
+            "ok": False,
+            "reason": reason,
+        })
+        self._emit(*events)
 
     def _emit_chunk(self, job: _Job, visible: str) -> bool:
         with self._lock:
@@ -254,29 +251,33 @@ class TextTranslator:
         if not isinstance(req_id, str) or not req_id:
             return
         stream = None
+        done_ev = None
         log_info = None
         with self._lock:
             job = self._current
             if job is not None and not job.done_sent and job.req_id == req_id:
-                stream, log_info = self._cancel_job_locked(job, "cancelled")
+                stream, done_ev, log_info = self._cancel_job_locked(job, "cancelled")
         if stream is not None:
             self._close_stream(stream)
         if log_info is not None:
-            self._drain_outbox()
             _log.info("text_translate id=%s from=%s to=%s chars=%d outcome=%s ms=%d", *log_info)
+        if done_ev is not None:
+            self._emit(done_ev)
 
     def cancel_all(self, reason: str = "cancelled") -> None:
         stream = None
+        done_ev = None
         log_info = None
         with self._lock:
             job = self._current
             if job is not None and not job.done_sent:
-                stream, log_info = self._cancel_job_locked(job, reason)
+                stream, done_ev, log_info = self._cancel_job_locked(job, reason)
         if stream is not None:
             self._close_stream(stream)
         if log_info is not None:
-            self._drain_outbox()
             _log.info("text_translate id=%s from=%s to=%s chars=%d outcome=%s ms=%d", *log_info)
+        if done_ev is not None:
+            self._emit(done_ev)
 
     def translate(self, msg: Any) -> None:
         t0 = time.monotonic()
@@ -356,8 +357,9 @@ class TextTranslator:
 
         key = (text, from_lang, to_lang)
         old_stream = None
+        old_done_ev: dict[str, Any] | None = None
         old_log_info = None
-        rebound_log: tuple[str, str, str, int, str, int] | None = None
+        rebound = False
         cached_hit: str | None = None
         new_job: _Job | None = None
 
@@ -365,20 +367,23 @@ class TextTranslator:
             cached_hit = self._cache_get_locked(key)
             if cached_hit is not None:
                 if self._current is not None and not self._current.done_sent:
-                    old_stream, old_log_info = self._cancel_job_locked(self._current, "superseded")
-                self._outbox.append({
-                    "type": "translate_text_done",
-                    "id": req_id,
-                    "ok": True,
-                    "text": cached_hit,
-                    "cached": True,
-                })
+                    old_stream, old_done_ev, old_log_info = self._cancel_job_locked(self._current, "superseded")
             else:
                 cur = self._current
                 if cur is not None and not cur.done_sent and cur.key == key:
                     old_id = cur.req_id
                     if old_id != req_id:
                         cur.req_id = req_id
+                        ms_old = int((time.monotonic() - cur.t0) * 1000)
+                        _log.info(
+                            "text_translate id=%s from=%s to=%s chars=%d outcome=%s ms=%d",
+                            old_id,
+                            cur.from_lang,
+                            cur.to_lang,
+                            len(cur.text),
+                            "superseded",
+                            ms_old,
+                        )
                         self._outbox.append({
                             "type": "translate_text_done",
                             "id": old_id,
@@ -391,11 +396,10 @@ class TextTranslator:
                                 "id": req_id,
                                 "text": cur.accumulated,
                             })
-                        ms_old = int((time.monotonic() - cur.t0) * 1000)
-                        rebound_log = (old_id, cur.from_lang, cur.to_lang, len(cur.text), "superseded", ms_old)
+                        rebound = True
                 else:
                     if cur is not None and not cur.done_sent:
-                        old_stream, old_log_info = self._cancel_job_locked(cur, "superseded")
+                        old_stream, old_done_ev, old_log_info = self._cancel_job_locked(cur, "superseded")
                     new_job = _Job(
                         req_id=req_id,
                         text=text,
@@ -410,10 +414,6 @@ class TextTranslator:
             self._close_stream(old_stream)
         if old_log_info is not None:
             _log.info("text_translate id=%s from=%s to=%s chars=%d outcome=%s ms=%d", *old_log_info)
-        if rebound_log is not None:
-            _log.info("text_translate id=%s from=%s to=%s chars=%d outcome=%s ms=%d", *rebound_log)
-        if cached_hit is not None or old_log_info is not None or rebound_log is not None:
-            self._drain_outbox()
         if cached_hit is not None:
             ms = int((time.monotonic() - t0) * 1000)
             _log.info(
@@ -425,7 +425,22 @@ class TextTranslator:
                 "cached",
                 ms,
             )
+            events: list[dict[str, Any]] = []
+            if old_done_ev is not None:
+                events.append(old_done_ev)
+            events.append({
+                "type": "translate_text_done",
+                "id": req_id,
+                "ok": True,
+                "text": cached_hit,
+                "cached": True,
+            })
+            self._emit(*events)
             return
+        if old_done_ev is not None:
+            self._emit(old_done_ev)
+        if rebound:
+            self._drain_outbox()
 
         if new_job is not None:
             threading.Thread(target=self._run_job, args=(new_job,), daemon=True).start()
@@ -573,20 +588,11 @@ class TextTranslator:
                 job.done_sent = True
                 if self._current is job:
                     self._current = None
-                if not answer.strip():
-                    self._outbox.append({
-                        "type": "translate_text_done",
-                        "id": final_id,
-                        "ok": False,
-                        "reason": "failed",
-                    })
-                    empty_answer = True
-                else:
+                empty_answer = not answer.strip()
+                if not empty_answer:
                     self._cache_put_locked(job.key, answer)
-                    empty_answer = False
 
             if empty_answer:
-                self._drain_outbox()
                 ms = int((time.monotonic() - job.t0) * 1000)
                 _log.info(
                     "text_translate id=%s from=%s to=%s chars=%d outcome=%s ms=%d",
@@ -597,6 +603,12 @@ class TextTranslator:
                     "failed",
                     ms,
                 )
+                self._emit({
+                    "type": "translate_text_done",
+                    "id": final_id,
+                    "ok": False,
+                    "reason": "failed",
+                })
                 return
 
             if user_id:
@@ -623,13 +635,6 @@ class TextTranslator:
                 except Exception:
                     _log.exception("text_translate usage accounting failed")
 
-            self._emit({
-                "type": "translate_text_done",
-                "id": final_id,
-                "ok": True,
-                "text": answer,
-                "cached": False,
-            })
             ms = int((time.monotonic() - job.t0) * 1000)
             _log.info(
                 "text_translate id=%s from=%s to=%s chars=%d outcome=%s ms=%d",
@@ -640,6 +645,13 @@ class TextTranslator:
                 "ok",
                 ms,
             )
+            self._emit({
+                "type": "translate_text_done",
+                "id": final_id,
+                "ok": True,
+                "text": answer,
+                "cached": False,
+            })
         except Exception as exc:
             if job.cancel_event.is_set():
                 return
