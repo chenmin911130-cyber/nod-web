@@ -276,7 +276,7 @@ class PromptIncludesPlainTextRuleTests(unittest.TestCase):
         self.assertIn("Return JSON only", notes)
         self.assertNotIn(PLAIN_TEXT_OUTPUT_RULE, notes)
 
-    def test_same_messages_are_used_for_gemini_and_deepseek_fallback(self):
+    def test_same_messages_are_used_for_ollama_and_deepseek_fallback(self):
         # There is one builder. The DeepSeek fallback reuses the messages,
         # so the rule cannot drift between providers.
         pipe = _pipe()
@@ -323,7 +323,7 @@ class ProcessTextStripsMarkdownTests(unittest.TestCase):
         events: list[dict] = []
         pipe = self._pipeline(events)
         parts = ["## Hello\n", "* **War:** ", "tanks.\n", "```\nx=1\n```"]
-        with mock.patch("server.app.chat_completions_with_gemini_fallback", return_value=self._chunks(parts)):
+        with mock.patch("server.app.chat_completions_with_ollama_fallback", return_value=self._chunks(parts)):
             pipe.process_text("Give a list.", "ask")
         streamed = "".join(e.get("text") or "" for e in events if e.get("type") == "chunk")
         self.assertTrue(any(e.get("type") == "done" and e.get("ok") is True for e in events))
@@ -348,7 +348,7 @@ class ProcessTextStripsMarkdownTests(unittest.TestCase):
             "*5\n",
             "# comment at column 0\n",
         ]
-        with mock.patch("server.app.chat_completions_with_gemini_fallback", return_value=self._chunks(parts)):
+        with mock.patch("server.app.chat_completions_with_ollama_fallback", return_value=self._chunks(parts)):
             pipe.process_text("Show Python code.", "ask")
         streamed = "".join(e.get("text") or "" for e in events if e.get("type") == "chunk")
         self.assertTrue(any(e.get("type") == "done" and e.get("ok") is True for e in events))
@@ -363,7 +363,7 @@ class ProcessTextStripsMarkdownTests(unittest.TestCase):
         events: list[dict] = []
         pipe = self._pipeline(events)
         raw = '{"summary": "hello **world**"}'
-        with mock.patch("server.app.chat_completions_with_gemini_fallback", return_value=self._chunks([raw])):
+        with mock.patch("server.app.chat_completions_with_ollama_fallback", return_value=self._chunks([raw])):
             pipe.process_text("[NOD_NOTES:auto]\nWrite structured notes\nTalk", "notes")
         streamed = "".join(e.get("text") or "" for e in events if e.get("type") == "chunk")
         self.assertEqual(streamed, raw)

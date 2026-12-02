@@ -2,7 +2,7 @@
 card, the iOS/Capacitor wrap of that UI, and the Watch ``Text(...)``.
 
 None of those clients render markdown, so models must not emit it. The
-system-prompt constant is the primary control (Gemini and the DeepSeek
+system-prompt constant is the primary control (Ollama and the DeepSeek
 fallback share ``Pipeline._build_messages``). ``PlainTextSanitizer`` is a
 hold-back cleaner for leftover markers on a streamed body; it is not used
 on the notes JSON stream, which must stay valid JSON.
