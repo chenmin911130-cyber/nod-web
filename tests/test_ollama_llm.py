@@ -293,6 +293,22 @@ class StreamTests(unittest.TestCase):
         self.assertNotIn("unit-test-ollama-key", output)
         self.assertIn("stream", client.requests[0]["json"])
 
+    def test_fallback_content_is_not_logged_as_ollama_ttft(self):
+        from types import SimpleNamespace
+
+        fb_chunk = SimpleNamespace(
+            choices=[SimpleNamespace(delta=SimpleNamespace(content="hi", reasoning_content=None))],
+            usage=None,
+        )
+        stream, fallback, _client = self._stream(_FakeResponse(429, {"error": "rate"}))
+        fallback.return_value = iter([fb_chunk])
+        with self.assertLogs("nod.ollama", level="INFO") as captured:
+            self.assertEqual(list(stream), [fb_chunk])
+        output = "\n".join(captured.output)
+        self.assertIn("ollama stream fallback", output)
+        self.assertNotIn("ollama ok", output)
+        self.assertNotIn("ollama done", output)
+
     def test_http_429_at_open_falls_back(self):
         stream, fallback, _client = self._stream(_FakeResponse(429, {"error": "rate"}))
         self.assertEqual(list(stream), ["fallback"])

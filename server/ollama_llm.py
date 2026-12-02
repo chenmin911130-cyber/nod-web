@@ -474,7 +474,7 @@ class _OllamaWebToolsStream:
         except StopIteration:
             self._log_done()
             raise
-        if _chunk_has_content_token(chunk):
+        if _chunk_has_content_token(chunk) and not self._using_fallback:
             if self._ttft_ms is None:
                 self._ttft_ms = int((time.monotonic() - self._t0) * 1000)
                 _log.info("ollama ok stream=1 model=%s ttft_ms=%d", ollama_model(), self._ttft_ms)
@@ -610,7 +610,7 @@ class _OllamaOrFallbackStream:
                     continue
                 raise
             if _chunk_has_content_token(chunk):
-                if not self._saw_content:
+                if not self._saw_content and not self._using_fallback:
                     self._ttft_ms = int((time.monotonic() - self._t0) * 1000)
                     _log.info("ollama ok stream=1 model=%s ttft_ms=%d", ollama_model(), self._ttft_ms)
                 self._saw_content = True
