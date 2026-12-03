@@ -66,6 +66,12 @@ CLERK_PUBLISHABLE_KEY = (os.environ.get("CLERK_PUBLISHABLE_KEY") or "").strip()
 CLERK_SECRET_KEY = (os.environ.get("CLERK_SECRET_KEY") or "").strip()
 APPLE_BUNDLE_ID = (os.environ.get("APPLE_BUNDLE_ID") or "com.nodpilot.app").strip()
 APPLE_JWKS_URL = (os.environ.get("APPLE_JWKS_URL") or "https://appleid.apple.com/auth/keys").strip()
+APPLE_TEAM_ID = (os.environ.get("APPLE_TEAM_ID") or "5DG3M898Z2").strip()
+APPLE_SIWA_KEY_ID = (os.environ.get("APPLE_SIWA_KEY_ID") or "").strip()
+APPLE_SIWA_PRIVATE_KEY = (os.environ.get("APPLE_SIWA_PRIVATE_KEY") or "").replace("\\n", "\n").strip()
+APPLE_TOKEN_URL = (os.environ.get("APPLE_TOKEN_URL") or "https://appleid.apple.com/auth/token").strip()
+APPLE_REVOKE_URL = (os.environ.get("APPLE_REVOKE_URL") or "https://appleid.apple.com/auth/revoke").strip()
+APPLE_HTTP_TIMEOUT_S = 4.0
 
 STRIPE_SECRET_KEY = (os.environ.get("STRIPE_SECRET_KEY") or "").strip()
 STRIPE_WEBHOOK_SECRET = (os.environ.get("STRIPE_WEBHOOK_SECRET") or "").strip()
