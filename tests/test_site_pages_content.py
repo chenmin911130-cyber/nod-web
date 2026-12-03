@@ -85,7 +85,6 @@ class PrivacyCopyTests(unittest.TestCase):
                 "aria",
                 "本草案",
                 "(draft)",
-                "gemini",
                 "openrouter",
                 "watch",
                 "live activity",

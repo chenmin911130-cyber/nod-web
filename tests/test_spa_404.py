@@ -59,7 +59,9 @@ class LegalPageHttpTests(unittest.TestCase):
         self.assertIn("What can I do with Nodpilot?", body)
         self.assertIn("Nodpilot 能做什么？", body)
         self.assertIn("hello@nodpilot.com", body)
-        self.assertIn("not for health-related use", body)
+        self.assertIn("How do I delete my account and data?", body)
+        self.assertIn("如何删除账号和数据", body)
+        self.assertNotIn("health-related", body)
         self.assertIn("/privacy", body)
         self.assertNotIn("This page is not on Nodpilot.", body)
 

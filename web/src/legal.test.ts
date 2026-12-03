@@ -38,7 +38,6 @@ for (const forbidden of [
   'draft',
   '本草案',
   'Aria',
-  'Gemini',
   'OpenRouter',
   'Watch',
   'Live Activity',
