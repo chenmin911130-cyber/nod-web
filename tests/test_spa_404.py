@@ -44,10 +44,10 @@ class LegalPageHttpTests(unittest.TestCase):
         body = res.text
         self.assertIn("Transcription runs on the device by default", body)
         self.assertIn("AssemblyAI", body)
-        self.assertIn("not for health-related use", body)
+        self.assertIn("does not promise that audio or text is confined to the device", body)
         self.assertIn("uses the microphone only after you tap Start", body)
         self.assertIn("转写默认在本机完成", body)
-        self.assertIn("不涉及健康相关用途", body)
+        self.assertIn("不承诺音频或文字只保留在设备上", body)
         self.assertNotIn("Listen. Understand. Remember.", body)
         self.assertNotIn("This page is not on Nodpilot.", body)
 

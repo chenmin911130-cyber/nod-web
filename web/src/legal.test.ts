@@ -25,6 +25,11 @@ must('under 13', 'privacy children')
 must('30 days', 'privacy retention')
 must('Delete account', 'privacy account deletion')
 must('Limits', 'privacy limits section')
+must(
+  'does not promise that audio or text is confined to the device',
+  'privacy limits cloud fallback',
+)
+must('不承诺音频或文字只保留在设备上', 'privacy Chinese limits cloud fallback')
 must(CONTACT_EMAIL, 'privacy contact email')
 must('本政策', 'privacy Chinese policy wording')
 must('说明', 'privacy Chinese limits heading')
@@ -46,6 +51,9 @@ for (const forbidden of [
   'free public testing',
   'stays on the device only',
   'streamed to AssemblyAI',
+  'health',
+  '健康',
+  'performance guarantees',
 ]) {
   mustNot(forbidden)
 }

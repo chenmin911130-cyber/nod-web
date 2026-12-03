@@ -41,6 +41,9 @@ for (const forbidden of [
   'health-related',
   '健康相关',
   'Is Nodpilot for health-related use',
+  'health',
+  '健康',
+  'performance guarantees',
   'Keep recording',
   'OpenRouter',
   'Windows',
@@ -63,6 +66,9 @@ for (const forbidden of [
   'medical',
   'free public testing',
   'stays on the device only',
+  'health',
+  '健康',
+  'performance guarantees',
 ]) {
   mustNot(privacy, forbidden, 'privacy copy')
 }
@@ -74,6 +80,12 @@ must(privacy, 'Deleting your account and data', 'privacy deletion section')
 must(privacy, 'Data we collect, no selling, no tracking', 'privacy data-collection section')
 must(privacy, 'Children', 'privacy children section')
 must(privacy, 'Limits', 'privacy limits section')
+must(
+  privacy,
+  'does not promise that audio or text is confined to the device',
+  'privacy limits cloud fallback',
+)
+must(privacy, '不承诺音频或文字只保留在设备上', 'privacy Chinese limits cloud fallback')
 must(privacy, CONTACT_EMAIL, 'privacy contact email')
 
 const blocks = parseMarkdown(SUPPORT, CONTACT_EMAIL)

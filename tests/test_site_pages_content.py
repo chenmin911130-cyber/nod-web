@@ -63,6 +63,8 @@ class PrivacyCopyTests(unittest.TestCase):
             "转写默认在本机完成",
             "not saved to History",
             "输入要翻译的文字",
+            "does not promise that audio or text is confined to the device",
+            "不承诺音频或文字只保留在设备上",
         )
         for page in (PRIVACY_RENDERED, privacy_page_html()):
             for phrase in required:
@@ -93,6 +95,9 @@ class PrivacyCopyTests(unittest.TestCase):
                 "free public testing",
                 "stays on the device only",
                 "mixed chinese and english",
+                "health",
+                "健康",
+                "performance guarantees",
             ):
                 self.assertNotIn(forbidden, lowered)
 
@@ -124,6 +129,9 @@ class SupportCopyTests(unittest.TestCase):
                 "health-related",
                 "健康相关",
                 "is nodpilot for health-related use",
+                "health",
+                "健康",
+                "performance guarantees",
                 "keep recording",
                 "openrouter",
                 "windows",

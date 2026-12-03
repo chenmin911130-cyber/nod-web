@@ -46,7 +46,7 @@ It does not delete your Apple or Google account itself. Some records may remain:
 
 **Children.** Nodpilot is not directed to children under 13, and we do not knowingly collect data from them. Contact us and we will delete it.
 
-**Limits.** This policy is not for health-related use, and it makes no performance guarantees. It does not promise that audio or text is confined to the device: on-device transcription and translation both have a cloud fallback, and summaries and Q&A are generated in the cloud.
+**Limits.** This policy does not promise that audio or text is confined to the device: on-device transcription and translation both have a cloud fallback, and summaries and Q&A are generated in the cloud.
 
 **Contact.** Email [{{CONTACT_EMAIL}}](mailto:{{CONTACT_EMAIL}}).
 
@@ -91,7 +91,7 @@ Nodpilot 帮你在会议、课堂或现场问答中跟上内容，并保存笔�
 
 **儿童。** Nodpilot 不面向 13 岁以下的儿童，我们也不会在知情的情况下收集他们的数据。请联系我们，我们会将其删除。
 
-**说明。** 本政策不涉及健康相关用途，也不保证性能表现。它不承诺音频或文字只保留在设备上：本机转写和翻译都有云端回退，摘要和问答也在云端生成。
+**说明。** 本政策不承诺音频或文字只保留在设备上：本机转写和翻译都有云端回退，摘要和问答也在云端生成。
 
 **联系我们。** 发邮件到 [{{CONTACT_EMAIL}}](mailto:{{CONTACT_EMAIL}})。
 `
