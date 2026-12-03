@@ -2,7 +2,7 @@ import { createRoot } from 'react-dom/client'
 import Site from './site/Site'
 import { fetchMe, getToken } from './auth'
 import { CLERK_JS_URL, CLERK_SIGN_IN_URL, CLERK_SIGN_UP_URL } from './googleAuth'
-import { apiUrl, installNativeShell, isNativeApp, maybeReturnToNativeApp, rememberNativeReturn } from './native'
+import { apiUrl, installNativeShell, isNativeApp, nativeReturnPlan, rememberNativeReturn, startNativeReturn } from './native'
 
 const rootEl = document.getElementById('root')
 
@@ -11,7 +11,12 @@ async function boot() {
   rememberNativeReturn()
   installNativeShell()
   const me = await fetchMe()
-  if (me && maybeReturnToNativeApp(getToken())) return
+  // Paint "Back to the app" before the HTTPS hop; a stale token must not take over the page.
+  const nativeReturn = nativeReturnPlan(getToken())
+  if (me && nativeReturn.showFallback) {
+    startNativeReturn(nativeReturn)
+    return
+  }
   document.documentElement.classList.add('nod-site')
   const root = createRoot(rootEl)
   root.render(<Site />)

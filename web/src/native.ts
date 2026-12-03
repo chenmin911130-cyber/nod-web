@@ -1,5 +1,6 @@
 import { Capacitor } from '@capacitor/core'
 import { SITE_ORIGIN } from './siteOrigin'
+import { nativeReturnHopPath, planNativeReturn, type NativeReturnPlan } from './nativeReturn'
 
 export const NATIVE_API_ORIGIN = 'https://nodpilot.com'
 export const NATIVE_AUTH_SCHEME = 'nodpilot'
@@ -144,14 +145,77 @@ export function wantsNativeReturn(): boolean {
   }
 }
 
-export function maybeReturnToNativeApp(token: string): boolean {
-  if (!token || !wantsNativeReturn()) return false
+const NATIVE_RETURN_FALLBACK_ID = 'nod-native-return-fallback'
+
+/** Plan from the live page: intent flag plus the token already on this device. */
+export function nativeReturnPlan(token: string): NativeReturnPlan {
+  return planNativeReturn({ token, wantsNativeReturn: wantsNativeReturn() })
+}
+
+/** Paint the custom-scheme fallback. It must exist before any navigation: if iOS keeps
+ *  the sheet open, this link is the only way back into the app. Idempotent. */
+export function paintNativeReturnFallback(href: string): void {
+  if (!href || typeof document === 'undefined' || !document.body) return
+  const existing = document.getElementById(NATIVE_RETURN_FALLBACK_ID)
+  if (existing) {
+    if (existing.tagName === 'A') (existing as HTMLAnchorElement).href = href
+    return
+  }
+  const link = document.createElement('a')
+  link.id = NATIVE_RETURN_FALLBACK_ID
+  link.href = href
+  link.textContent = 'Back to the app'
+  link.style.cssText = [
+    'position:fixed',
+    'left:50%',
+    'bottom:28px',
+    'transform:translateX(-50%)',
+    'z-index:2147483000',
+    'padding:14px 22px',
+    'border-radius:999px',
+    'background:#00d2ff',
+    'color:#080b10',
+    'font:600 16px/1.2 system-ui,-apple-system,sans-serif',
+    'text-decoration:none',
+    'box-shadow:0 8px 24px rgba(0,0,0,0.45)',
+  ].join(';')
+  document.body.appendChild(link)
+}
+
+/** Arm the path-scoped cookie, then follow the same-origin HTTPS hop. The token travels
+ *  in that cookie only — never in this URL — so no request line can leak it. */
+async function startNativeReturnHop(): Promise<void> {
   try {
+    const res = await fetch(apiUrl(nativeReturnHopPath()), {
+      method: 'POST',
+      credentials: 'include',
+      headers: { Accept: 'application/json' },
+    })
+    if (!res.ok) return
+  } catch {
+    /* keep the painted fallback instead of hopping without a cookie */
+    return
+  }
+  try {
+    // Only a successful arm burns the intent: a reload can retry a blocked one.
     sessionStorage.removeItem(NATIVE_RETURN_KEY)
   } catch {
-    /* ignore */
+    /* private mode */
   }
-  location.replace(`${NATIVE_AUTH_SCHEME}://auth?token=${encodeURIComponent(token)}`)
+  location.replace(nativeReturnHopPath())
+}
+
+/** Paint the fallback, then start the automatic HTTPS hop. */
+export function startNativeReturn(plan: NativeReturnPlan): void {
+  if (!plan.showFallback) return
+  paintNativeReturnFallback(plan.href)
+  void startNativeReturnHop()
+}
+
+export function maybeReturnToNativeApp(token: string): boolean {
+  const plan = nativeReturnPlan(token)
+  if (!plan.autoReturn) return false
+  startNativeReturn(plan)
   return true
 }
 

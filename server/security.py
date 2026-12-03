@@ -65,6 +65,30 @@ def cookie_kwargs(https: bool) -> dict:
     }
 
 
+NATIVE_RETURN_COOKIE = "nod_native_return"
+NATIVE_RETURN_PATH = "/api/auth/native-return"
+NATIVE_RETURN_MAX_AGE = 60
+NATIVE_RETURN_REDIRECT_PREFIX = "nodpilot://auth?token="
+
+
+def native_return_cookie_kwargs(https: bool) -> dict:
+    """Short-lived, path-scoped carrier for the native-return token.
+
+    The token must never appear in a request URL (Cloud Run logs every one), so the
+    arm POST parks it here and the GET that answers with the `nodpilot://` 302 reads it
+    back. Same Secure rule as ``cookie_kwargs``. It is not the session cookie: it lives
+    for about a minute and is scoped to the hop path only.
+    """
+    return {
+        "key": NATIVE_RETURN_COOKIE,
+        "httponly": True,
+        "samesite": "lax",
+        "secure": https,
+        "max_age": NATIVE_RETURN_MAX_AGE,
+        "path": NATIVE_RETURN_PATH,
+    }
+
+
 def read_token(request: Request, cookie: str | None = None, authorization: str | None = None) -> str:
     if authorization and authorization.lower().startswith("bearer "):
         return authorization.split(" ", 1)[1].strip()
