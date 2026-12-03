@@ -2,7 +2,9 @@ import { useEffect, type ReactNode } from 'react'
 import { applySeo, track } from './track'
 import './Site.css'
 import { PRODUCT_NAME } from '../brand'
-import { CONSENT_LEAD, CONSENT_USE, PRIVACY_AUDIO, TERMS_SERVICE } from '../legalCopy'
+import { CONSENT_LEAD, CONSENT_USE, CONTACT_EMAIL, TERMS_SERVICE } from '../legalCopy'
+import { PRIVACY_POLICY, SUPPORT } from './content'
+import Markdown from './markdown'
 import { SITE_ORIGIN, siteUrl } from '../siteOrigin'
 import NodMark from './NodMark'
 
@@ -10,11 +12,13 @@ function Shell({
   title,
   path,
   description,
+  eyebrow = 'LEGAL',
   children,
 }: {
   title: string
   path: string
   description: string
+  eyebrow?: string
   children: ReactNode
 }) {
   useEffect(() => {
@@ -44,7 +48,7 @@ function Shell({
       </header>
       <div className="site-wrap">
         <div className="site-card legal-body">
-          <div className="eyebrow">LEGAL</div>
+          <div className="eyebrow">{eyebrow}</div>
           <h1>{title}</h1>
           {children}
         </div>
@@ -61,40 +65,22 @@ export function PrivacyPage() {
     <Shell
       title="Privacy Policy"
       path="/privacy"
-      description="How Nodpilot collects account data, audio, and transcripts, and how long History is kept."
+      description="How the Nodpilot 1.0 app handles audio, text, and saved content."
     >
-      <p>Last updated: 5 September 2026. Nodpilot (“Nodpilot”, “we”) is an early product in free public testing.</p>
-      <h2>What we collect</h2>
-      <ul>
-        <li>Account data: email, name, one-time sign-in codes, and optional Google account id.</li>
-        <li>Usage data: session times, workspace mode, estimated transcription seconds, and token counts.</li>
-        <li>Content you generate in the product: questions, transcripts, answers, summaries, and captions, stored so you can review history.</li>
-        <li>Feedback you send through the product.</li>
-      </ul>
-      <h2>Audio</h2>
-      <p>{PRIVACY_AUDIO}</p>
-      <h2>Language models</h2>
-      <p>
-        Transcripts, questions, and attached text may be sent to DeepSeek or OpenRouter to generate answers, minutes, or captions.
-        Those providers process the text under their own terms.
-      </p>
-      <h2>Consent</h2>
-      <p>
-        Recording consent is collected the first time you start the microphone. You can read this
-        page and the <a href="/consent">consent note</a> before enabling audio.
-      </p>
-      <h2>Cookies</h2>
-      <p>We use an HTTP-only session cookie and an optional local token so you stay signed in.</p>
-      <h2>Retention and deletion</h2>
-      <p>
-        History is kept for 30 days. You can delete a session or your account from Account. That removes stored history and the
-        login. Copies already processed by speech or model providers cannot be pulled back from this screen.
-      </p>
-      <h2>Contact</h2>
-      <p>
-        Use the feedback form in Account, or email{' '}
-        <a href="mailto:hello@nodpilot.com">hello@nodpilot.com</a>.
-      </p>
+      <Markdown source={PRIVACY_POLICY} contactEmail={CONTACT_EMAIL} />
+    </Shell>
+  )
+}
+
+export function SupportPage() {
+  return (
+    <Shell
+      title="Support"
+      path="/support"
+      description="Get help with Nodpilot 1.0 and read the answers to common questions."
+      eyebrow="SUPPORT"
+    >
+      <Markdown source={SUPPORT} contactEmail={CONTACT_EMAIL} />
     </Shell>
   )
 }

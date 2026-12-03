@@ -266,6 +266,7 @@ class OtpApiTests(unittest.TestCase):
         self.assertRegex(text, r"<loc>https?://[^<]+/</loc>")
         self.assertIn("/zh</loc>", text)
         self.assertIn("/privacy", text)
+        self.assertIn("/support", text)
         self.assertIn("/terms", text)
         self.assertIn("/consent", text)
         self.assertNotIn("/login", text)

@@ -1,16 +1,42 @@
-import {
-  CONSENT_LEAD,
-  CONSENT_USE,
-  PRIVACY_AUDIO,
-  TERMS_SERVICE,
-} from './legalCopy'
+import { CONSENT_LEAD, CONSENT_USE, CONTACT_EMAIL, TERMS_SERVICE } from './legalCopy'
+import { PRIVACY_POLICY } from './site/content'
 
-if (/We do not keep the raw audio file/.test(PRIVACY_AUDIO)) {
-  throw new Error('Privacy must not say raw audio is never kept; Keep recording stores WAV')
+const privacy = PRIVACY_POLICY.split('{{CONTACT_EMAIL}}').join(CONTACT_EMAIL)
+
+if (!/Transcription runs on the device by default/.test(privacy)) {
+  throw new Error('Privacy must say transcription runs on the device by default')
 }
 
-if (!/30 days/.test(PRIVACY_AUDIO)) {
-  throw new Error('Privacy must say History / recordings are kept for 30 days')
+if (!/AssemblyAI/.test(privacy)) {
+  throw new Error('Privacy must name AssemblyAI as the cloud transcription fallback')
+}
+
+if (!/uses the microphone only after you tap Start/.test(privacy)) {
+  throw new Error('Privacy must say the microphone starts only after tapping Start')
+}
+
+if (!/not for health-related use/.test(privacy)) {
+  throw new Error('Privacy must say it is not for health-related use')
+}
+
+if (!/转写默认在本机完成/.test(privacy) || !/不涉及健康相关用途/.test(privacy)) {
+  throw new Error('Privacy must carry the same 1.0 claims in Chinese')
+}
+
+if (/30 days/.test(privacy)) {
+  throw new Error('Privacy must not carry the old 30-day retention claim')
+}
+
+if (/Keep recording/.test(privacy)) {
+  throw new Error('Privacy must not carry the old Keep recording / WAV claim')
+}
+
+if (/streamed to AssemblyAI/.test(privacy)) {
+  throw new Error('Privacy must not say audio is always streamed to AssemblyAI')
+}
+
+if (/DRAFT FOR ARIA/.test(privacy)) {
+  throw new Error('Privacy must not publish the internal review banner')
 }
 
 if (/interview rehearsal/.test(TERMS_SERVICE)) {

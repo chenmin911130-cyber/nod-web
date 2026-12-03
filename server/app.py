@@ -9031,6 +9031,7 @@ SITE_SPA_PAGES = frozenset(
         "reset",
         "account",
         "privacy",
+        "support",
         "terms",
         "consent",
         "admin",
@@ -9157,13 +9158,35 @@ def _sitemap_loc(base: str, path: str) -> str:
 @app.get("/sitemap.xml")
 def sitemap():
     base = PUBLIC_URL.rstrip("/")
-    paths = ["/", "/zh", "/privacy", "/terms", "/consent"]
+    paths = ["/", "/zh", "/privacy", "/support", "/terms", "/consent"]
     urls = []
     for path in paths:
         loc = _sitemap_loc(base, path)
         urls.append(f"  <url><loc>{loc}</loc><changefreq>weekly</changefreq></url>")
     body = '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' + "\n".join(urls) + "\n</urlset>\n"
     return Response(content=body, media_type="application/xml; charset=utf-8")
+
+
+@app.get("/privacy")
+def privacy_page():
+    from server.site_pages import privacy_page_html
+
+    return Response(
+        content=privacy_page_html(),
+        media_type="text/html; charset=utf-8",
+        headers=HTML_NO_CACHE,
+    )
+
+
+@app.get("/support")
+def support_page():
+    from server.site_pages import support_page_html
+
+    return Response(
+        content=support_page_html(),
+        media_type="text/html; charset=utf-8",
+        headers=HTML_NO_CACHE,
+    )
 
 
 def _html_page(name: str, site_path: str | None = None) -> Response:
