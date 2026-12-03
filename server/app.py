@@ -126,6 +126,7 @@ from server.client_stt import (
     parse_client_stt,
     parse_start_options,
 )
+from server.text_translate import TextTranslator
 from server.listen_gap import GapTracker
 from server.logging_setup import backup_now, setup_logging
 from server.settings import (
@@ -3864,6 +3865,8 @@ class Session:
 
     def close(self) -> None:
         self._closed = True
+        if (tr := getattr(self, "_text_translator_obj", None)) is not None:
+            tr.cancel_all("session_closed")
         self._cancel_carry_timer()
         self._detach_control_emit()
         self._close_audio_uplink()
@@ -4132,6 +4135,9 @@ class Session:
         if not hasattr(self, "_uplink_pending_at"):
             self._uplink_pending_at = 0.0
 
+    def _text_translator(self) -> TextTranslator:
+        return TextTranslator.for_session(self)
+
     def dispatch(self, msg: dict) -> None:
         mtype = msg.get("type")
         if mtype == "manual":
@@ -4239,6 +4245,10 @@ class Session:
             self.emit(batch)
         elif mtype == "set_translate_to":
             self.set_translate_to(msg.get("lang") or "zh")
+        elif mtype == "translate_text":
+            self._text_translator().translate(msg)
+        elif mtype == "cancel_translate_text":
+            self._text_translator().cancel(msg.get("id"))
         elif mtype == "ping":
             self.emit({"type": "pong"})
         elif mtype == "client_timing":
