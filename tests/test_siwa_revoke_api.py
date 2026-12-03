@@ -483,3 +483,175 @@ def test_no_secrets_in_logs_across_login_and_delete(caplog):
         msg = record.getMessage()
         for secret in forbidden:
             assert secret not in msg
+
+
+def test_login_succeeds_when_encrypt_raises(caplog):
+    from server.app import app
+
+    email = f"siwa.enc.{secrets.token_hex(4)}@example.com"
+    sub = f"apple-enc-{secrets.token_hex(6)}"
+    auth_code = "auth-code-encrypt-err-001"
+    plain_refresh = "r.refresh-encrypt-err-001"
+    id_tok = jwt.encode({"sub": sub}, "k", algorithm="HS256")
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"refresh_token": plain_refresh, "id_token": id_tok})
+
+    client = TestClient(app)
+    with caplog.at_level(logging.DEBUG):
+        with (
+            _siwa_env(configured=True, handler=handler) as recorded,
+            mock.patch(
+                "server.commerce.encrypt_token", side_effect=RuntimeError("boom-secret")
+            ) as mock_encrypt,
+        ):
+            res = _post_apple_login(client, email=email, sub=sub, authorization_code=auth_code)
+
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body.get("ok") is True
+    token = body.get("token")
+    assert isinstance(token, str) and token
+    assert res.cookies.get(COOKIE_NAME) == token
+    assert len(recorded) == 1
+    mock_encrypt.assert_called_once_with(plain_refresh)
+
+    with db_session() as db:
+        row = db.query(User).filter(User.email == email).first()
+        assert row is not None
+        assert row.apple_refresh_token == ""
+
+    me_res = client.get("/api/me", cookies={COOKIE_NAME: token}, headers={"Host": "nodpilot.com"})
+    assert me_res.status_code == 200, me_res.text
+    assert me_res.json()["email"] == email
+    assert me_res.json()["id"] == body["user"]["id"]
+
+    assert caplog.records
+    for record in caplog.records:
+        assert record.exc_info is None
+        assert record.exc_text is None
+        msg = record.getMessage()
+        for secret in ("boom-secret", auth_code, plain_refresh):
+            assert secret not in msg
+
+
+def test_login_succeeds_when_exchange_raises(caplog):
+    from server.app import app
+
+    email = f"siwa.exch.{secrets.token_hex(4)}@example.com"
+    sub = f"apple-exch-{secrets.token_hex(6)}"
+    auth_code = "auth-code-exchange-err-001"
+    plain_refresh = "r.refresh-exchange-err-001"
+    id_tok = jwt.encode({"sub": sub}, "k", algorithm="HS256")
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"refresh_token": plain_refresh, "id_token": id_tok})
+
+    client = TestClient(app)
+    with caplog.at_level(logging.DEBUG):
+        with (
+            _siwa_env(configured=True, handler=handler) as recorded,
+            mock.patch(
+                "server.commerce.apple_siwa.exchange_authorization_code",
+                side_effect=RuntimeError("boom-secret"),
+            ) as mock_exchange,
+        ):
+            res = _post_apple_login(client, email=email, sub=sub, authorization_code=auth_code)
+
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body.get("ok") is True
+    token = body.get("token")
+    assert isinstance(token, str) and token
+    assert res.cookies.get(COOKIE_NAME) == token
+    assert recorded == []
+    mock_exchange.assert_called_once()
+
+    with db_session() as db:
+        row = db.query(User).filter(User.email == email).first()
+        assert row is not None
+        assert row.apple_refresh_token == ""
+
+    me_res = client.get("/api/me", cookies={COOKIE_NAME: token}, headers={"Host": "nodpilot.com"})
+    assert me_res.status_code == 200, me_res.text
+    assert me_res.json()["email"] == email
+    assert me_res.json()["id"] == body["user"]["id"]
+
+    assert caplog.records
+    for record in caplog.records:
+        assert record.exc_info is None
+        assert record.exc_text is None
+        msg = record.getMessage()
+        for secret in ("boom-secret", auth_code, plain_refresh):
+            assert secret not in msg
+
+
+def test_login_succeeds_when_db_store_raises(caplog):
+    from server import commerce
+    from server.app import app
+
+    email = f"siwa.dberr.{secrets.token_hex(4)}@example.com"
+    sub = f"apple-dberr-{secrets.token_hex(6)}"
+    auth_code = "auth-code-db-err-001"
+    plain_refresh = "r.refresh-db-err-001"
+    fake_encrypted = "v1:fake-encrypted-db-err"
+    id_tok = jwt.encode({"sub": sub}, "k", algorithm="HS256")
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"refresh_token": plain_refresh, "id_token": id_tok})
+
+    real_db_session = commerce.db_session
+    arm_db_error = False
+    db_error_raised = False
+
+    def fake_encrypt(_plain: str) -> str:
+        nonlocal arm_db_error
+        arm_db_error = True
+        return fake_encrypted
+
+    @contextmanager
+    def flaky_db_session():
+        nonlocal arm_db_error, db_error_raised
+        with real_db_session() as db:
+            yield db
+            if arm_db_error:
+                arm_db_error = False
+                db_error_raised = True
+                raise RuntimeError("boom-secret")
+
+    client = TestClient(app)
+    with caplog.at_level(logging.DEBUG):
+        with (
+            _siwa_env(configured=True, handler=handler) as recorded,
+            mock.patch("server.commerce.encrypt_token", side_effect=fake_encrypt) as mock_encrypt,
+            mock.patch("server.commerce.db_session", flaky_db_session),
+        ):
+            res = _post_apple_login(client, email=email, sub=sub, authorization_code=auth_code)
+
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body.get("ok") is True
+    token = body.get("token")
+    assert isinstance(token, str) and token
+    assert res.cookies.get(COOKIE_NAME) == token
+    assert len(recorded) == 1
+    mock_encrypt.assert_called_once_with(plain_refresh)
+    assert db_error_raised is True
+
+    with db_session() as db:
+        row = db.query(User).filter(User.email == email).first()
+        assert row is not None
+        assert row.apple_refresh_token == ""
+
+    me_res = client.get("/api/me", cookies={COOKIE_NAME: token}, headers={"Host": "nodpilot.com"})
+    assert me_res.status_code == 200, me_res.text
+    assert me_res.json()["email"] == email
+    assert me_res.json()["id"] == body["user"]["id"]
+
+    assert caplog.records
+    for record in caplog.records:
+        assert record.exc_info is None
+        assert record.exc_text is None
+        msg = record.getMessage()
+        for secret in ("boom-secret", auth_code, plain_refresh, fake_encrypted):
+            assert secret not in msg
