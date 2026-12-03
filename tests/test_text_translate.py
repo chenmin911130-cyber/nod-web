@@ -1,6 +1,7 @@
 """Behavioural tests for TT-1: control-socket ``translate_text`` / ``cancel_translate_text``."""
 from __future__ import annotations
 
+import inspect
 import threading
 import time
 from types import SimpleNamespace
@@ -1133,3 +1134,139 @@ def test_a16_emit_chunk_guard_blocks_cancelled_done_finished():
     assert tr._emit_chunk(finished, "后到") is False
     assert finished.accumulated == ""
     assert not any(e.get("id") == "gc-finished" for e in events)
+
+
+# --- A17: Session.park() cancels in-flight translate_text, no billing --------
+
+
+def test_a17_park_cancels_inflight_translate_and_does_not_bill(meter_db):
+    """Parking a session must cancel the in-flight job (reason session_parked) and not bill it.
+
+    Mutation guard: an empty ``Session.park()`` body fails every assertion below.
+    """
+    _engine, db_sess = meter_db
+    with mock.patch("server.meter.db_session", db_sess):
+        _add_user(db_sess, "u-park", consent=True)
+        streams: list[_FakeStream] = []
+
+        def _create(**kw):
+            s = _FakeStream(
+                [_chunk("第一"), _chunk("第二"), _chunk(None, usage=(10, 5))],
+                block_after=1,
+                raise_on_close=True,
+            )
+            streams.append(s)
+            return s
+
+        sess, events, _calls = _make_session(user_id="u-park", consent_ok=True, create_fn=_create)
+        with mock.patch("server.meter.consume_llm", wraps=consume_llm) as spy_consume:
+            sess.dispatch({"type": "translate_text", "id": "park-1", "text": "park me", "from": "en", "to": "zh"})
+            _wait_until(lambda: streams and streams[0].reached_gate.is_set())
+            assert streams[0].closed is False
+
+            sess.park()
+
+            _wait_until(
+                lambda: any(e.get("id") == "park-1" and e.get("type") == "translate_text_done" for e in events)
+            )
+            assert streams[0].closed is True
+            dones = [e for e in events if e.get("id") == "park-1" and e.get("type") == "translate_text_done"]
+            assert dones == [
+                {"type": "translate_text_done", "id": "park-1", "ok": False, "reason": "session_parked"}
+            ]
+            assert not any(e.get("type") == "quota" for e in events)
+            assert not any(e.get("type") == "quota_exceeded" for e in events)
+
+            # Releasing the blocked stream after park must still not reach billing.
+            streams[0].gate.set()
+            time.sleep(0.1)
+            assert spy_consume.call_count == 0
+            assert not any(e.get("type") == "quota" for e in events)
+
+            with db_sess() as db:
+                assert db.query(UsageDay).filter(UsageDay.user_id == "u-park").count() == 0
+                assert db.query(HistoryItem).count() == 0
+
+
+def test_a17_park_does_not_act_like_close():
+    """Park keeps the session resumable; Session.close() keeps its session_closed behaviour."""
+    events: list[dict] = []
+    cfg = {
+        "llm": {"provider": "deepseek", "model": "deepseek-v4-flash", "temperature": 0.5, "max_tokens": 1600},
+        "stt": {},
+        "ui": {},
+    }
+    parked_stream = _FakeStream([_chunk("part"), _chunk("rest")], block_after=1, raise_on_close=True)
+    sess = Session(events.append, cfg, {"DEEPSEEK_API_KEY": "test-key"}, user_id=None)
+    sess.pipeline.client = SimpleNamespace(
+        chat=SimpleNamespace(completions=SimpleNamespace(create=lambda **kw: parked_stream))
+    )
+
+    # Simulate an active live pipeline stream (same setup as test_a13).
+    sess.pipeline._gen_seq = 7
+    sess.pipeline._cancel.clear()
+    sess._busy = True
+
+    sess.dispatch({"type": "translate_text", "id": "park-2", "text": "hello", "from": "en", "to": "zh"})
+    _wait_until(lambda: parked_stream.reached_gate.is_set())
+
+    sess.park()
+    _wait_until(lambda: any(e.get("id") == "park-2" and e.get("type") == "translate_text_done" for e in events))
+
+    assert sess._closed is False
+    assert sess.pipeline._gen_seq == 7
+    assert sess.pipeline._cancel.is_set() is False
+    assert sess._busy is True
+    assert parked_stream.closed is True
+    assert [e for e in events if e.get("id") == "park-2" and e.get("type") == "translate_text_done"] == [
+        {"type": "translate_text_done", "id": "park-2", "ok": False, "reason": "session_parked"}
+    ]
+
+    # Session.close() is unchanged: a separate in-flight job still ends as session_closed.
+    closed_stream = _FakeStream([_chunk("x"), _chunk("y")], block_after=1, raise_on_close=True)
+    sess.pipeline.client = SimpleNamespace(
+        chat=SimpleNamespace(completions=SimpleNamespace(create=lambda **kw: closed_stream))
+    )
+    sess.dispatch({"type": "translate_text", "id": "park-2b", "text": "bye", "from": "en", "to": "zh"})
+    _wait_until(lambda: closed_stream.reached_gate.is_set())
+    sess.close()
+    assert closed_stream.closed is True
+    assert [e for e in events if e.get("id") == "park-2b" and e.get("type") == "translate_text_done"] == [
+        {"type": "translate_text_done", "id": "park-2b", "ok": False, "reason": "session_closed"}
+    ]
+
+
+def test_a17_park_without_translator_or_job_is_noop():
+    sess, events, _calls = _make_session(user_id=None)
+    with mock.patch("server.meter.consume_llm", wraps=consume_llm) as spy_consume:
+        # No translator object at all: no-op, no raise, no events.
+        sess.park()
+        assert events == []
+
+        # Completed job: park must not emit a second terminal frame.
+        sess.dispatch({"type": "translate_text", "id": "park-3", "text": "done already", "from": "en", "to": "zh"})
+        _wait_until(lambda: any(e.get("id") == "park-3" and e.get("type") == "translate_text_done" for e in events))
+        before = list(events)
+        sess.park()
+        assert events == before
+        assert spy_consume.call_count == 0
+
+
+def test_a17_ws_park_hook_calls_session_park_before_uplink_park():
+    """Wiring mutation guard: removing session.park() from the /ws park branch fails here."""
+    from server import app as app_mod
+
+    src = inspect.getsource(app_mod.ws_endpoint)
+    start = src.index("if uplink.should_park(session):")
+    uplink_park_at = src.index("uplink.park(session)", start)
+    branch = src[start:uplink_park_at]
+
+    assert "session.park()" in branch, "the /ws park branch must call session.park()"
+    assert branch.index("session._control_lost_at") < branch.index("session._detach_control_emit()")
+    assert branch.index("session._detach_control_emit()") < branch.index("session.park()")
+
+    # The branch still parks the uplink and returns without closing the session.
+    tail = src[uplink_park_at : src.index("uplink.unregister", uplink_park_at)]
+    assert "uplink.park(session)" in tail
+    assert "return" in tail
+    assert "session.close()" not in tail

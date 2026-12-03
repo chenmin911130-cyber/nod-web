@@ -3851,6 +3851,13 @@ class Session:
             except Exception:
                 pass
 
+    def park(self) -> None:
+        # Parked (not closed): drop in-flight text translations so they are not
+        # billed for a session nobody is waiting on. The session itself stays
+        # resumable, so nothing else is torn down here.
+        if (tr := getattr(self, "_text_translator_obj", None)) is not None:
+            tr.cancel_all("session_parked")
+
     def close(self) -> None:
         self._closed = True
         if (tr := getattr(self, "_text_translator_obj", None)) is not None:
@@ -8490,6 +8497,7 @@ async def ws_endpoint(ws: WebSocket):
         if uplink.should_park(session):
             session._control_lost_at = time.time()
             session._detach_control_emit()
+            session.park()
             uplink.park(session)
             return
         uplink.unregister(getattr(session, "audio_token", None))
