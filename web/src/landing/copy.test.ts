@@ -62,11 +62,33 @@ for (const loc of ['en', 'zh'] as Locale[]) {
   }
 }
 
-const enAudio = [
+const staleDefaultOnDevice = [
   'on the device by default',
+  'switches to cloud transcription automatically',
+  '默认在本机',
+  '会自动改用云端',
+  '任意语言',
+  'Any language',
+]
+for (const bad of staleDefaultOnDevice) {
+  if (COPY.en.faq3P.includes(bad) || COPY.zh.faq3P.includes(bad)) {
+    throw new Error(`FAQ must not claim iPhone transcribes on-device by default: ${bad}`)
+  }
+}
+for (const oldLead of [
+  'On iPhone, transcription runs on the device by default',
+  'iPhone 上，转写默认在本机完成',
+]) {
+  if (COPY.en.faq3P.includes(oldLead) || COPY.zh.faq3P.includes(oldLead)) {
+    throw new Error(`en/zh FAQ must not keep the old #388 lead-in: ${oldLead}`)
+  }
+}
+
+const enAudio = [
+  'Listen (dictation) always sends audio to AssemblyAI',
   'AssemblyAI',
-  'Auto (automatic language detection)',
-  'mixed Chinese and English',
+  'specific From language instead of Auto',
+  'language pack is installed',
   'web app transcribes in the cloud',
   'language model',
 ]
@@ -76,7 +98,7 @@ for (const want of enAudio) {
   }
 }
 
-const zhAudio = ['默认在本机', 'AssemblyAI', '自动识别语言', '中英文混说', '网页版', '语言模型']
+const zhAudio = ['Listen（听写）的音频总是送到云端', 'AssemblyAI', '「从」里选了具体语言', '语言包已安装', '网页版', '语言模型']
 for (const want of zhAudio) {
   if (!COPY.zh.faq3P.includes(want)) {
     throw new Error(`zh FAQ must say where audio goes: missing ${want} — ${COPY.zh.faq3P}`)

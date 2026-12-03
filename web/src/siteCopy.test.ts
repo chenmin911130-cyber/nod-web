@@ -32,6 +32,17 @@ must(
   'support Chinese server storage',
 )
 must(support, 'not saved to History', 'support typed-translation retention')
+must(support, 'Listen has no language picker', 'support Listen cloud transcription')
+must(
+  support,
+  'Translate transcribes on the device only when',
+  'support Translate on-device conditions',
+)
+must(
+  support,
+  'A mid-session on-device failure does not switch that session to the cloud',
+  'support mid-session failure routing',
+)
 must(support, '30 days', 'support retention')
 must(support, 'AssemblyAI', 'support cloud fallback')
 must(support, '[privacy policy](/privacy)', 'support links to privacy')
@@ -58,6 +69,10 @@ for (const forbidden of [
   'Teams',
   'accuracy',
   'draft',
+  'on the device by default',
+  'switches to cloud transcription automatically',
+  '会自动改用云端',
+  '默认都在本机',
 ]) {
   mustNot(support, forbidden, 'support copy')
 }
@@ -73,6 +88,10 @@ for (const forbidden of [
   'medical',
   'free public testing',
   'stays on the device only',
+  'transcription runs on the device by default',
+  '转写默认在本机完成',
+  'switches to cloud transcription automatically',
+  '会自动改用云端转写',
   'health',
   '健康',
   'performance guarantees',
@@ -80,7 +99,13 @@ for (const forbidden of [
   mustNot(privacy, forbidden, 'privacy copy')
 }
 
-must(privacy, 'Last updated: 2026-12-03', 'privacy last-updated line')
+must(privacy, 'Last updated: 2026-12-04', 'privacy last-updated line')
+must(privacy, 'Listen has no language picker', 'privacy Listen cloud transcription')
+must(
+  privacy,
+  'Translate transcribes on the device only when all of these hold',
+  'privacy Translate on-device conditions',
+)
 must(privacy, 'Third-party services we use', 'privacy providers section')
 must(privacy, 'Where your data is stored and how long', 'privacy storage section')
 must(privacy, 'Deleting your account and data', 'privacy deletion section')

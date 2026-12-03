@@ -51,7 +51,7 @@ class ContentSyncTests(unittest.TestCase):
 class PrivacyCopyTests(unittest.TestCase):
     def test_one_point_zero_facts_are_present_in_both_languages(self):
         required = (
-            "Last updated: 2026-12-03",
+            "Last updated: 2026-12-04",
             "AssemblyAI",
             "DeepSeek",
             "Ollama",
@@ -69,8 +69,8 @@ class PrivacyCopyTests(unittest.TestCase):
             "说明",
             "Limits",
             "uses the microphone only after you tap Start",
-            "Transcription runs on the device by default",
-            "转写默认在本机完成",
+            "Listen (dictation) always sends audio to AssemblyAI in the cloud",
+            "Listen 里没有语言选择",
             "not saved to History",
             "输入要翻译的文字",
             "does not promise that audio or text is confined to the device",
@@ -105,6 +105,10 @@ class PrivacyCopyTests(unittest.TestCase):
                 "free public testing",
                 "stays on the device only",
                 "mixed chinese and english",
+                "transcription runs on the device by default",
+                "转写默认在本机完成",
+                "switches to cloud transcription automatically",
+                "会自动改用云端转写",
                 "health",
                 "健康",
                 "performance guarantees",
@@ -266,9 +270,9 @@ class BilingualLangAttributeTests(unittest.TestCase):
     def test_privacy_marks_only_the_chinese_half(self):
         self._assert_chinese_half_is_marked(
             privacy_page_html(),
-            zh_text="转写默认在本机完成",
+            zh_text="Listen 里没有语言选择",
             english_heading="<h2>English</h2>",
-            english_text="Transcription runs on the device by default",
+            english_text="Listen has no language picker",
         )
 
     def test_support_marks_only_the_chinese_half(self):

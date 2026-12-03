@@ -42,11 +42,11 @@ class LegalPageHttpTests(unittest.TestCase):
         self.assertEqual(res.status_code, 200)
         self.assertIn("text/html", res.headers["content-type"])
         body = res.text
-        self.assertIn("Transcription runs on the device by default", body)
+        self.assertIn("Listen (dictation) always sends audio to AssemblyAI in the cloud", body)
         self.assertIn("AssemblyAI", body)
         self.assertIn("does not promise that audio or text is confined to the device", body)
         self.assertIn("uses the microphone only after you tap Start", body)
-        self.assertIn("转写默认在本机完成", body)
+        self.assertIn("Listen 里没有语言选择", body)
         self.assertIn("不承诺音频或文字只保留在设备上", body)
         self.assertIn(
             "Our servers also keep operation logs that carry your account ID. "

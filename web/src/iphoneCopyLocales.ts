@@ -147,7 +147,7 @@ export const EN_IPHONE_COPY = {
   stopListeningFirst: 'Stop listening first',
   consentTitle: 'Before you start recording',
   consentBody:
-    'The first time you enable the microphone, Nodpilot transcribes on the device by default. Audio goes to cloud transcription with AssemblyAI when on-device transcription is not used for that session — for example a language pack that is not installed, or mixed-language speech such as mixed Chinese and English, which goes through the Auto (automatic language detection) path. Summaries and Q&A answers are generated in the cloud by a language model. Tell others in the room if they must know. You can delete stored history from Account.',
+    'The first time you enable the microphone: Listen (dictation) always sends audio to AssemblyAI in the cloud, and Translate transcribes on the device only when you pick a specific From language instead of Auto, the system supports it, and the language pack is installed; in every other case Translate sends audio to AssemblyAI as well. Summaries and Q&A answers are generated in the cloud by a language model. Tell others in the room if they must know. You can delete stored history from Account.',
   consentLinksPrefix: 'Read the',
   consentPrivacyLink: 'privacy policy',
   consentLinksJoin: 'and',
@@ -366,7 +366,7 @@ export const ZH_IPHONE_COPY: IphoneCopy = {
   stopListeningFirst: '请先结束听写',
   consentTitle: '开始录音前',
   consentBody:
-    '第一次打开麦克风时，Nodpilot 默认在本机转写。当某一场次不使用本机转写时，音频会送到云端转写（AssemblyAI）——例如语言包未安装，或中英文混说等多语言混合，这类会走「自动」（自动识别语言）路径。摘要和问答在云端由语言模型生成。如果在场的人需要知情，请先告知。可在账户里删除已存记录。',
+    '第一次打开麦克风时：Listen（听写）的音频总是送到云端，由 AssemblyAI 转写；Translate 只有在「从」里选了具体语言（不是「自动」）、系统支持、且语言包已安装时才在本机转写，其他情况音频也送到 AssemblyAI。摘要和问答在云端由语言模型生成。如果在场的人需要知情，请先告知。可在账户里删除已存记录。',
   consentLinksPrefix: '请阅读',
   consentPrivacyLink: '隐私政策',
   consentLinksJoin: '和',
