@@ -44,6 +44,11 @@ class SiteSeoHelpersTests(unittest.TestCase):
         self.assertIn('<link rel="canonical" href="https://nodpilot.com/privacy" />', out)
         self.assertIn('<meta property="og:url" content="https://nodpilot.com/privacy" />', out)
 
+    def test_inject_site_seo_sets_support_page_canonical(self):
+        out = inject_site_seo(SHELL, "https://nodpilot.com", "support")
+        self.assertIn('<link rel="canonical" href="https://nodpilot.com/support" />', out)
+        self.assertIn('<meta property="og:url" content="https://nodpilot.com/support" />', out)
+
 
 @unittest.skipUnless(Path("web/dist/index.html").exists(), "frontend build required for site HTML routes")
 class SiteSeoResponseTests(unittest.TestCase):
@@ -60,6 +65,7 @@ class SiteSeoResponseTests(unittest.TestCase):
             "/": f"{self.public_url}/",
             "/zh": f"{self.public_url}/zh",
             "/privacy": f"{self.public_url}/privacy",
+            "/support": f"{self.public_url}/support",
             "/terms": f"{self.public_url}/terms",
             "/consent": f"{self.public_url}/consent",
         }

@@ -5,7 +5,7 @@ import Landing from '../landing/Landing'
 import AdminPage from './Admin'
 import AccountPage from './Account'
 import { ForgotPage, LoginPage, ResetPage, SignupPage } from './AuthPages'
-import { ConsentPage, PrivacyPage, TermsPage } from './Legal'
+import { ConsentPage, PrivacyPage, SupportPage, TermsPage } from './Legal'
 import '../landing/Landing.css'
 
 const ClerkChrome = lazy(() => import('./ClerkAuth').then((m) => ({ default: m.ClerkChrome })))
@@ -34,6 +34,8 @@ export default function Site({ clerkEnabled = false }: { clerkEnabled?: boolean 
       <AccountPage />
     ) : path === '/privacy' ? (
       <PrivacyPage />
+    ) : path === '/support' ? (
+      <SupportPage />
     ) : path === '/terms' ? (
       <TermsPage />
     ) : path === '/consent' ? (

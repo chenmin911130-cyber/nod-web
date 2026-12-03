@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 
-_HREFLANG_EN = frozenset({"/", "/zh", "/privacy", "/terms", "/consent"})
+_HREFLANG_EN = frozenset({"/", "/zh", "/privacy", "/support", "/terms", "/consent"})
 
 
 def site_canonical_url(public_url: str, site_path: str) -> str:
