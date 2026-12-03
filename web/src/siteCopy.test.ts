@@ -3,6 +3,7 @@ import { PRIVACY_POLICY, SUPPORT } from './site/content'
 import { parseMarkdown } from './site/markdown'
 
 const support = SUPPORT.split('{{CONTACT_EMAIL}}').join(CONTACT_EMAIL)
+const privacy = PRIVACY_POLICY.split('{{CONTACT_EMAIL}}').join(CONTACT_EMAIL)
 
 function must(haystack: string, needle: string, name: string) {
   if (!haystack.includes(needle)) throw new Error(`${name}: missing ${JSON.stringify(needle)}`)
@@ -18,28 +19,63 @@ must(SUPPORT, '{{CONTACT_EMAIL}}', 'support copy uses the contact-email token')
 must(support, CONTACT_EMAIL, 'support copy renders the contact email')
 must(support, 'What can I do with Nodpilot?', 'support English FAQ')
 must(support, 'Nodpilot 能做什么？', 'support Chinese FAQ')
-must(support, 'not for health-related use', 'support English health disclaimer')
-must(support, '不涉及健康相关用途', 'support Chinese health disclaimer')
+must(support, 'How do I delete my account and data?', 'support English account-deletion FAQ')
+must(support, '如何删除账号和数据', 'support Chinese account-deletion FAQ')
+must(support, 'stored on our servers for History', 'support server storage')
+must(
+  support,
+  '登录后，你的笔记和保存的场次会保存在我们的服务器上，用于历史记录',
+  'support Chinese server storage',
+)
+must(support, 'not saved to History', 'support typed-translation retention')
+must(support, '30 days', 'support retention')
 must(support, 'AssemblyAI', 'support cloud fallback')
 must(support, '[privacy policy](/privacy)', 'support links to privacy')
+must(support, CONTACT_EMAIL, 'support account-deletion contact')
 
 for (const forbidden of [
   'Watch',
   'Live Activity',
   'push notification',
   'medical',
-  '30 days',
+  'health-related',
+  '健康相关',
+  'Is Nodpilot for health-related use',
   'Keep recording',
-  'DeepSeek',
   'OpenRouter',
   'Windows',
   'Zoom',
   'Teams',
   'accuracy',
+  'draft',
 ]) {
   mustNot(support, forbidden, 'support copy')
-  mustNot(PRIVACY_POLICY, forbidden, 'privacy copy')
 }
+
+for (const forbidden of [
+  'draft',
+  '本草案',
+  'Aria',
+  'Gemini',
+  'OpenRouter',
+  'Watch',
+  'Live Activity',
+  'Keep recording',
+  'medical',
+  'free public testing',
+  'stays on the device only',
+]) {
+  mustNot(privacy, forbidden, 'privacy copy')
+}
+
+must(privacy, 'Last updated: 2026-12-03', 'privacy last-updated line')
+must(privacy, 'Third-party services we use', 'privacy providers section')
+must(privacy, 'Where your data is stored and how long', 'privacy storage section')
+must(privacy, 'Deleting your account and data', 'privacy deletion section')
+must(privacy, 'Data we collect, no selling, no tracking', 'privacy data-collection section')
+must(privacy, 'Children', 'privacy children section')
+must(privacy, 'Limits', 'privacy limits section')
+must(privacy, CONTACT_EMAIL, 'privacy contact email')
 
 const blocks = parseMarkdown(SUPPORT, CONTACT_EMAIL)
 const paragraphs = blocks.filter((block) => block.kind === 'p')
@@ -52,3 +88,8 @@ if (!blocks.some((block) => block.kind === 'h2' && block.text === '中文')) {
 }
 const flat = paragraphs.map((block) => (block.kind === 'p' ? block.text : '')).join('\n')
 must(flat, CONTACT_EMAIL, 'rendered support paragraphs')
+
+const privacyBlocks = parseMarkdown(PRIVACY_POLICY, CONTACT_EMAIL)
+if (!privacyBlocks.some((block) => block.kind === 'ul' && block.items.length > 0)) {
+  throw new Error('privacy markdown must render the provider and retention lists')
+}

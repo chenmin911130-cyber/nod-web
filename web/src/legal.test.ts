@@ -3,40 +3,52 @@ import { PRIVACY_POLICY } from './site/content'
 
 const privacy = PRIVACY_POLICY.split('{{CONTACT_EMAIL}}').join(CONTACT_EMAIL)
 
-if (!/Transcription runs on the device by default/.test(privacy)) {
-  throw new Error('Privacy must say transcription runs on the device by default')
+function must(needle: string, name: string) {
+  if (!privacy.includes(needle)) throw new Error(`Privacy: missing ${JSON.stringify(needle)}`)
 }
 
-if (!/AssemblyAI/.test(privacy)) {
-  throw new Error('Privacy must name AssemblyAI as the cloud transcription fallback')
+function mustNot(needle: string) {
+  if (privacy.toLowerCase().includes(needle.toLowerCase())) {
+    throw new Error(`Privacy must not contain ${JSON.stringify(needle)}`)
+  }
 }
 
-if (!/uses the microphone only after you tap Start/.test(privacy)) {
-  throw new Error('Privacy must say the microphone starts only after tapping Start')
-}
+must('Last updated: 2026-12-03', 'privacy last-updated line')
+must('Transcription runs on the device by default', 'privacy on-device transcription')
+must('AssemblyAI', 'privacy cloud transcription provider')
+must('Ollama', 'privacy language-model provider')
+must('DeepSeek', 'privacy fallback language-model provider')
+must('ElevenLabs', 'privacy text-to-speech provider')
+must('Clerk', 'privacy web sign-in provider')
+must('uses the microphone only after you tap Start', 'privacy microphone start')
+must('under 13', 'privacy children')
+must('30 days', 'privacy retention')
+must('Delete account', 'privacy account deletion')
+must('Limits', 'privacy limits section')
+must(CONTACT_EMAIL, 'privacy contact email')
+must('本政策', 'privacy Chinese policy wording')
+must('说明', 'privacy Chinese limits heading')
+must('转写默认在本机完成', 'privacy Chinese on-device transcription')
+must('删除账号', 'privacy Chinese account deletion')
+must('13 岁', 'privacy Chinese children')
+must('输入要翻译的文字', 'privacy typed translation')
+must('not saved to History', 'privacy typed translation retention')
 
-if (!/not for health-related use/.test(privacy)) {
-  throw new Error('Privacy must say it is not for health-related use')
-}
-
-if (!/转写默认在本机完成/.test(privacy) || !/不涉及健康相关用途/.test(privacy)) {
-  throw new Error('Privacy must carry the same 1.0 claims in Chinese')
-}
-
-if (/30 days/.test(privacy)) {
-  throw new Error('Privacy must not carry the old 30-day retention claim')
-}
-
-if (/Keep recording/.test(privacy)) {
-  throw new Error('Privacy must not carry the old Keep recording / WAV claim')
-}
-
-if (/streamed to AssemblyAI/.test(privacy)) {
-  throw new Error('Privacy must not say audio is always streamed to AssemblyAI')
-}
-
-if (/DRAFT FOR ARIA/.test(privacy)) {
-  throw new Error('Privacy must not publish the internal review banner')
+for (const forbidden of [
+  'draft',
+  '本草案',
+  'Aria',
+  'Gemini',
+  'OpenRouter',
+  'Watch',
+  'Live Activity',
+  'Keep recording',
+  'medical',
+  'free public testing',
+  'stays on the device only',
+  'streamed to AssemblyAI',
+]) {
+  mustNot(forbidden)
 }
 
 if (/interview rehearsal/.test(TERMS_SERVICE)) {

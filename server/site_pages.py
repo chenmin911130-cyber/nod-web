@@ -1,13 +1,13 @@
 """Server-rendered legal and support pages.
 
-The 1.0 privacy draft lives in ``server/site_content/privacy.md`` so the body is
+The 1.0 privacy policy lives in ``server/site_content/privacy.md`` so the body is
 present in the first HTTP response (crawlers and plain ``curl`` do not run the
 SPA). ``web/src/site/content.ts`` carries the same markdown for the React shell;
 ``tests/test_site_pages_content.py`` fails if the two copies drift apart.
 
-Source of the policy text: nodpilot-app ``cbd1559``
-``src/listing/PRIVACY_POLICY_DRAFT.md``. The internal review banners at the top
-and bottom of that draft are intentionally omitted from the public page.
+The public contact address on these pages is a fixed literal, not the
+``CONTACT_EMAIL`` setting: the delivered pages must not change with a deployment's
+environment.
 """
 
 from __future__ import annotations
@@ -16,10 +16,11 @@ import html
 import re
 from pathlib import Path
 
-from server.settings import CONTACT_EMAIL, PUBLIC_URL
+from server.settings import PUBLIC_URL
 from server.site_seo import site_canonical_url
 
 CONTENT_DIR = Path(__file__).resolve().parent / "site_content"
+PUBLIC_CONTACT_EMAIL = "hello@nodpilot.com"
 
 _INLINE = re.compile(r"\*\*(.+?)\*\*|\[([^\]]+)\]\(([^)]+)\)")
 
@@ -85,7 +86,7 @@ def render_markdown(source: str) -> str:
 
 def _content(name: str) -> str:
     source = (CONTENT_DIR / name).read_text(encoding="utf-8")
-    return source.replace("{{CONTACT_EMAIL}}", CONTACT_EMAIL)
+    return source.replace("{{CONTACT_EMAIL}}", PUBLIC_CONTACT_EMAIL)
 
 
 _PAGE_CSS = """

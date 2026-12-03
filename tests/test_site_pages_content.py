@@ -1,10 +1,11 @@
 import re
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from server.settings import CONTACT_EMAIL
 from server.site_pages import (
     CONTENT_DIR,
+    PUBLIC_CONTACT_EMAIL,
     privacy_page_html,
     render_markdown,
     support_page_html,
@@ -25,6 +26,9 @@ def _ts_template(name: str) -> str:
 PRIVACY = (CONTENT_DIR / "privacy.md").read_text(encoding="utf-8")
 SUPPORT = (CONTENT_DIR / "support.md").read_text(encoding="utf-8")
 
+PRIVACY_RENDERED = PRIVACY.replace("{{CONTACT_EMAIL}}", PUBLIC_CONTACT_EMAIL)
+SUPPORT_RENDERED = SUPPORT.replace("{{CONTACT_EMAIL}}", PUBLIC_CONTACT_EMAIL)
+
 
 class ContentSyncTests(unittest.TestCase):
     def test_web_and_server_privacy_copy_match(self):
@@ -35,61 +39,101 @@ class ContentSyncTests(unittest.TestCase):
 
 
 class PrivacyCopyTests(unittest.TestCase):
-    def test_one_point_zero_claims_are_present_in_both_languages(self):
-        for page in (PRIVACY, privacy_page_html()):
-            self.assertIn("Transcription runs on the device by default", page)
-            self.assertIn("AssemblyAI", page)
-            self.assertIn("uses the microphone only after you tap Start", page)
-            self.assertIn("not for health-related use", page)
-            self.assertIn("no performance guarantees", page)
-            self.assertIn("转写默认在本机完成", page)
-            self.assertIn("不涉及健康相关用途", page)
-            self.assertIn("正式上线文案以 Aria 审核后的隐私政策为准", page)
+    def test_one_point_zero_facts_are_present_in_both_languages(self):
+        required = (
+            "Last updated: 2026-12-03",
+            "AssemblyAI",
+            "DeepSeek",
+            "Ollama",
+            "ElevenLabs",
+            "Clerk",
+            "hello@nodpilot.com",
+            "under 13",
+            "stored on our servers",
+            "30 days",
+            "Delete account",
+            "我们的服务器上",
+            "删除账号",
+            "13 岁",
+            "本政策",
+            "说明",
+            "Limits",
+            "uses the microphone only after you tap Start",
+            "Transcription runs on the device by default",
+            "转写默认在本机完成",
+            "not saved to History",
+            "输入要翻译的文字",
+        )
+        for page in (PRIVACY_RENDERED, privacy_page_html()):
+            for phrase in required:
+                self.assertIn(phrase, page)
 
-    def test_internal_review_banners_are_not_public(self):
-        page = privacy_page_html()
-        self.assertNotIn("DRAFT FOR ARIA", page)
-        self.assertNotIn("NOT THE LIVE POLICY", page)
-        self.assertNotIn("not legal advice", page)
+    def test_contact_email_is_the_fixed_public_literal(self):
+        self.assertEqual(PUBLIC_CONTACT_EMAIL, "hello@nodpilot.com")
+        for page in (PRIVACY_RENDERED, privacy_page_html()):
+            self.assertIn("mailto:hello@nodpilot.com", page)
+        with mock.patch("server.settings.CONTACT_EMAIL", "someone@else.test"):
+            html = privacy_page_html()
+        self.assertIn("mailto:hello@nodpilot.com", html)
+        self.assertNotIn("someone@else.test", html)
 
-    def test_old_web_only_claims_are_absent(self):
-        for page in (PRIVACY, privacy_page_html()):
-            self.assertNotIn("30 days", page)
-            self.assertNotIn("Keep recording", page)
-            self.assertNotIn("streamed to AssemblyAI", page)
-            self.assertNotIn("free public testing", page)
-            self.assertNotIn("DeepSeek", page)
-            self.assertNotIn("OpenRouter", page)
-            self.assertNotIn("Watch", page)
-            self.assertNotIn("medical", page)
+    def test_review_and_unsupported_material_is_absent(self):
+        for page in (PRIVACY_RENDERED, privacy_page_html()):
+            lowered = page.lower()
+            for forbidden in (
+                "draft",
+                "aria",
+                "本草案",
+                "(draft)",
+                "gemini",
+                "openrouter",
+                "watch",
+                "live activity",
+                "keep recording",
+                "medical",
+                "free public testing",
+                "stays on the device only",
+                "mixed chinese and english",
+            ):
+                self.assertNotIn(forbidden, lowered)
 
 
 class SupportCopyTests(unittest.TestCase):
     def test_support_faq_is_bilingual_and_has_the_contact_email(self):
-        page = support_page_html()
-        self.assertIn("What can I do with Nodpilot?", page)
-        self.assertIn("Nodpilot 能做什么？", page)
-        self.assertIn(CONTACT_EMAIL, page)
-        self.assertIn(f"mailto:{CONTACT_EMAIL}", page)
-        self.assertIn('href="/privacy"', page)
+        for page in (SUPPORT_RENDERED, support_page_html()):
+            self.assertIn("What can I do with Nodpilot?", page)
+            self.assertIn("Nodpilot 能做什么？", page)
+            self.assertIn("How do I delete my account and data?", page)
+            self.assertIn("如何删除账号和数据", page)
+            self.assertIn("stored on our servers for History", page)
+            self.assertIn(
+                "登录后，你的笔记和保存的场次会保存在我们的服务器上，用于历史记录", page
+            )
+            self.assertIn("not saved to History", page)
+            self.assertIn("hello@nodpilot.com", page)
+            self.assertIn("mailto:hello@nodpilot.com", page)
+        self.assertIn('href="/privacy"', support_page_html())
 
-    def test_support_does_not_mention_unshipped_or_unsupported_features(self):
-        page = support_page_html()
-        for forbidden in (
-            "Watch",
-            "Live Activity",
-            "push notification",
-            "medical",
-            "30 days",
-            "Keep recording",
-            "DeepSeek",
-            "OpenRouter",
-            "Windows",
-            "Zoom",
-            "Teams",
-            "accuracy",
-        ):
-            self.assertNotIn(forbidden, page)
+    def test_support_does_not_mention_unshipped_or_untrue_features(self):
+        for page in (SUPPORT_RENDERED, support_page_html()):
+            lowered = page.lower()
+            for forbidden in (
+                "watch",
+                "live activity",
+                "push notification",
+                "medical",
+                "health-related",
+                "健康相关",
+                "is nodpilot for health-related use",
+                "keep recording",
+                "openrouter",
+                "windows",
+                "zoom",
+                "teams",
+                "accuracy",
+                "draft",
+            ):
+                self.assertNotIn(forbidden, lowered)
 
 
 class MarkdownRendererTests(unittest.TestCase):
@@ -98,6 +142,10 @@ class MarkdownRendererTests(unittest.TestCase):
         self.assertIn("<h2>Title</h2>", out)
         self.assertIn("<strong>Bold.</strong>", out)
         self.assertIn('<a href="/privacy">link</a>', out)
+
+    def test_renders_bullet_lists_used_by_the_privacy_page(self):
+        out = render_markdown("- one\n- two\n")
+        self.assertIn("<ul><li>one</li><li>two</li></ul>", out)
 
 
 if __name__ == "__main__":
