@@ -84,6 +84,23 @@ def render_markdown(source: str) -> str:
     return "\n".join(blocks)
 
 
+ZH_SECTION_START = "<h2>中文</h2>"
+
+
+def mark_chinese_section(body: str) -> str:
+    """Wrap the Chinese half of a bilingual page body in ``lang="zh-Hans"``.
+
+    These pages keep ``<html lang="en">`` because the English half comes first;
+    the Chinese headings, paragraphs and list items only get the right language
+    when the translated half is marked explicitly.
+    """
+    index = body.find(ZH_SECTION_START)
+    if index < 0:
+        return body
+    english, chinese = body[:index], body[index:]
+    return f'{english}<section lang="zh-Hans">\n{chinese}\n</section>'
+
+
 def _content(name: str) -> str:
     source = (CONTENT_DIR / name).read_text(encoding="utf-8")
     return source.replace("{{CONTACT_EMAIL}}", PUBLIC_CONTACT_EMAIL)
@@ -182,7 +199,7 @@ def privacy_page_html() -> str:
         description="How the Nodpilot 1.0 app handles audio, text, and saved content.",
         path="/privacy",
         eyebrow="LEGAL",
-        body=render_markdown(_content("privacy.md")),
+        body=mark_chinese_section(render_markdown(_content("privacy.md"))),
     )
 
 
@@ -192,5 +209,5 @@ def support_page_html() -> str:
         description="Get help with Nodpilot 1.0 and read the answers to common questions.",
         path="/support",
         eyebrow="SUPPORT",
-        body=render_markdown(_content("support.md")),
+        body=mark_chinese_section(render_markdown(_content("support.md"))),
     )

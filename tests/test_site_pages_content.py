@@ -1,5 +1,6 @@
 import re
 import unittest
+from html.parser import HTMLParser
 from pathlib import Path
 from unittest import mock
 
@@ -169,6 +170,114 @@ class SupportCopyTests(unittest.TestCase):
                 "draft",
             ):
                 self.assertNotIn(forbidden, lowered)
+
+
+VOID_TAGS = frozenset(
+    {
+        "area",
+        "base",
+        "br",
+        "col",
+        "embed",
+        "hr",
+        "img",
+        "input",
+        "link",
+        "meta",
+        "source",
+        "track",
+        "wbr",
+    }
+)
+
+
+class _LangSpanParser(HTMLParser):
+    """Collect ``<html>`` attributes and the inner markup of ``lang=zh-Hans`` elements."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.html_attrs: list[dict[str, str]] = []
+        self.zh_spans: list[str] = []
+        self._depth = 0
+        self._buffer: list[str] = []
+
+    @staticmethod
+    def _opening(tag: str, attrs: list[tuple[str, str | None]]) -> str:
+        rendered = "".join(f' {name}="{value}"' for name, value in attrs if value is not None)
+        return f"<{tag}{rendered}>"
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "html":
+            self.html_attrs.append(dict(attrs))
+        if self._depth:
+            self._buffer.append(self._opening(tag, attrs))
+            if tag not in VOID_TAGS:
+                self._depth += 1
+        elif dict(attrs).get("lang") == "zh-Hans":
+            if tag in VOID_TAGS:
+                self.zh_spans.append("")
+            else:
+                self._buffer = []
+                self._depth = 1
+
+    def handle_startendtag(self, tag, attrs):
+        if self._depth:
+            self._buffer.append(self._opening(tag, attrs))
+        elif dict(attrs).get("lang") == "zh-Hans":
+            self.zh_spans.append("")
+
+    def handle_endtag(self, tag):
+        if not self._depth:
+            return
+        self._depth -= 1
+        if self._depth:
+            self._buffer.append(f"</{tag}>")
+        else:
+            self.zh_spans.append("".join(self._buffer))
+            self._buffer = []
+
+    def handle_data(self, data):
+        if self._depth:
+            self._buffer.append(data)
+
+
+def parse_lang_spans(page: str) -> _LangSpanParser:
+    parser = _LangSpanParser()
+    parser.feed(page)
+    parser.close()
+    return parser
+
+
+class BilingualLangAttributeTests(unittest.TestCase):
+    def _assert_chinese_half_is_marked(
+        self, page: str, *, zh_text: str, english_heading: str, english_text: str
+    ) -> None:
+        self.assertEqual(page.count("<html"), 1)
+        parser = parse_lang_spans(page)
+        self.assertEqual(len(parser.html_attrs), 1)
+        self.assertEqual(parser.html_attrs[0].get("lang"), "en")
+        self.assertTrue(parser.zh_spans, "no lang=zh-Hans element found")
+        zh_markup = "\n".join(parser.zh_spans)
+        self.assertIn("<h2>中文</h2>", zh_markup)
+        self.assertIn(zh_text, zh_markup)
+        self.assertNotIn(english_heading, zh_markup)
+        self.assertNotIn(english_text, zh_markup)
+
+    def test_privacy_marks_only_the_chinese_half(self):
+        self._assert_chinese_half_is_marked(
+            privacy_page_html(),
+            zh_text="转写默认在本机完成",
+            english_heading="<h2>English</h2>",
+            english_text="Transcription runs on the device by default",
+        )
+
+    def test_support_marks_only_the_chinese_half(self):
+        self._assert_chinese_half_is_marked(
+            support_page_html(),
+            zh_text="Nodpilot 能做什么？",
+            english_heading="<h2>English</h2>",
+            english_text="What can I do with Nodpilot?",
+        )
 
 
 class MarkdownRendererTests(unittest.TestCase):
