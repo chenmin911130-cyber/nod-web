@@ -140,11 +140,13 @@ class TranscriptKeepTests(unittest.TestCase):
         self.assertEqual(ws_language_codes(url), ["zh"])
         self.assertNotIn("language_detection=true", url)
 
-    def test_streaming_uses_pro_model_and_keyterms(self):
-        self.assertEqual(ASSEMBLYAI_MODEL, "universal-3-5-pro")
+    def test_streaming_uses_stt_37_realtime_model_and_keyterms(self):
+        self.assertEqual(ASSEMBLYAI_MODEL, "assemblyai-stt-3-7-realtime")
         url = assemblyai_ws_url({"stt": {"vocabulary": ["Lisinopril", "ECG"]}})
-        self.assertIn("speech_model=universal-3-5-pro", url)
-        self.assertIn("speech_models=universal-3-5-pro", url)
+        self.assertIn("speech_model=assemblyai-stt-3-7-realtime", url)
+        self.assertIn("speech_models=assemblyai-stt-3-7-realtime", url)
+        self.assertNotIn("assemblyai-stt-3-7-realtime-agent", url)
+        self.assertNotEqual(ASSEMBLYAI_MODEL, "assemblyai-stt-3-7-realtime-agent")
         self.assertIn("format_turns=true", url)
         self.assertIn("punctuate=true", url)
         self.assertIn("format_text=true", url)
@@ -155,6 +157,7 @@ class TranscriptKeepTests(unittest.TestCase):
     def test_prerecorded_uses_file_models_and_detects_language(self):
         body = assemblyai_prerecorded_body({"stt": {"vocabulary": ["Lisinopril"]}}, "https://example/a.wav")
         self.assertEqual(body["speech_models"], ASSEMBLYAI_FILE_MODELS)
+        self.assertEqual(body["speech_models"], ["assemblyai-stt-3-7", "universal-2"])
         self.assertTrue(body["language_detection"])
         self.assertNotIn("language_code", body)
         self.assertNotIn("speech_model", body)
