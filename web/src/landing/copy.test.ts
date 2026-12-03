@@ -48,3 +48,37 @@ if (!COPY.en.faq3P.includes('Continue session') || !COPY.en.faq3P.includes('noth
 if (!COPY.zh.faq3P.includes('继续会话') || !COPY.zh.faq3P.includes('不点「保存」就什么都不保存')) {
   throw new Error(`zh FAQ must describe Continue session truthfully: ${COPY.zh.faq3P}`)
 }
+
+const staleAssemblyOnly = [
+  'Speech is sent to AssemblyAI for transcription and to DeepSeek',
+  '语音会送到 AssemblyAI 转写，文本到 DeepSeek',
+]
+for (const loc of ['en', 'zh'] as Locale[]) {
+  const text = JSON.stringify(COPY[loc])
+  for (const bad of staleAssemblyOnly) {
+    if (text.includes(bad)) {
+      throw new Error(`${loc} landing copy must not claim all speech goes to AssemblyAI: ${bad}`)
+    }
+  }
+}
+
+const enAudio = [
+  'on the device by default',
+  'AssemblyAI',
+  'Auto (automatic language detection)',
+  'mixed Chinese and English',
+  'web app transcribes in the cloud',
+  'language model',
+]
+for (const want of enAudio) {
+  if (!COPY.en.faq3P.includes(want)) {
+    throw new Error(`en FAQ must say where audio goes: missing ${want} — ${COPY.en.faq3P}`)
+  }
+}
+
+const zhAudio = ['默认在本机', 'AssemblyAI', '自动识别语言', '中英文混说', '网页版', '语言模型']
+for (const want of zhAudio) {
+  if (!COPY.zh.faq3P.includes(want)) {
+    throw new Error(`zh FAQ must say where audio goes: missing ${want} — ${COPY.zh.faq3P}`)
+  }
+}
