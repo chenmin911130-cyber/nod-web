@@ -392,9 +392,13 @@ eq(
 eq(zh.speechLockHelp, '只转写所选语言；多语言场合请选自动识别。', 'zh speech lock help')
 
 const staleConsent = [
-  'sends audio to AssemblyAI',
-  '把音频发给 AssemblyAI',
-  '把音频发送给 AssemblyAI',
+  'Nodpilot transcribes on the device by default',
+  'on the device by default',
+  'switches to cloud transcription automatically',
+  '默认在本机转写',
+  '默认在本机',
+  '会自动改用云端',
+  '任意语言',
 ]
 for (const body of [IPHONE_COPY.consentBody, zh.consentBody]) {
   for (const bad of staleConsent) {
@@ -405,13 +409,15 @@ for (const body of [IPHONE_COPY.consentBody, zh.consentBody]) {
 }
 
 const enConsent = [
-  'on the device by default',
+  'audio in Listen is sent to AssemblyAI for cloud transcription, because Listen uses automatic language detection',
+  'whole session',
   'AssemblyAI',
-  'Auto (automatic language detection)',
-  'mixed Chinese and English',
+  'specific From language instead of Auto',
+  'Auto-detect',
+  'language pack is installed',
   'language model',
   'Tell others in the room if they must know',
-  'delete stored history from Account',
+  'delete a saved session in History',
 ]
 for (const want of enConsent) {
   if (!IPHONE_COPY.consentBody.includes(want)) {
@@ -419,10 +425,45 @@ for (const want of enConsent) {
   }
 }
 
-const zhConsent = ['默认在本机', 'AssemblyAI', '自动识别语言', '中英文混说', '语言模型', '在场的人需要知情', '删除已存记录']
+const zhConsent = [
+  '「听写」使用自动语言识别，所以音频会送到 AssemblyAI 进行云端转写',
+  '整场会话都走云端',
+  'AssemblyAI',
+  '「翻译」只有在「从」里选了具体语言',
+  '「自动识别」',
+  '语言包已安装',
+  '语言模型',
+  '在场的人需要知情',
+  '在「历史」里删除',
+]
 for (const want of zhConsent) {
   if (!zh.consentBody.includes(want)) {
     throw new Error(`zh iPhone consent must say where audio goes: missing ${want}`)
+  }
+}
+
+for (const staleLead of [
+  'Listen (dictation) always sends',
+  'Listen（听写）的音频总是送到云端',
+]) {
+  if (IPHONE_COPY.consentBody.includes(staleLead) || zh.consentBody.includes(staleLead)) {
+    throw new Error(`iPhone consent must not keep the first-commit Listen lead: ${staleLead}`)
+  }
+}
+
+for (const latinLabel of ['Listen', 'Translate', 'From']) {
+  if (zh.consentBody.includes(latinLabel)) {
+    throw new Error(`zh iPhone consent must use「听写」/「翻译」/「从」, not ${latinLabel}`)
+  }
+}
+
+for (const staleDeletion of [
+  'delete stored history from Account',
+  '账户页删除已存储的历史',
+  '可在账户里删除已存记录',
+]) {
+  if (IPHONE_COPY.consentBody.includes(staleDeletion) || zh.consentBody.includes(staleDeletion)) {
+    throw new Error(`iPhone consent must not delete saved sessions from Account: ${staleDeletion}`)
   }
 }
 

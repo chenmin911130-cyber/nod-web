@@ -123,7 +123,6 @@ export const EN_IPHONE_COPY = {
   keepRecordingHelp: 'This continues the session. It isn’t saved until you tap Save.',
   saveAudioLabel: 'Save audio',
   saveAudioHelp: 'Audio stays on your account for 30 days. Uncheck to keep notes only.',
-  listenAny: 'Listen · Any language',
   notesSheetHelp: 'Notes are written in this language only',
   enhance: 'More accurate',
   confirmStatus: 'Confirming before translate',
@@ -147,7 +146,7 @@ export const EN_IPHONE_COPY = {
   stopListeningFirst: 'Stop listening first',
   consentTitle: 'Before you start recording',
   consentBody:
-    'The first time you enable the microphone, Nodpilot transcribes on the device by default. Audio goes to cloud transcription with AssemblyAI when on-device transcription is not used for that session — for example a language pack that is not installed, or mixed-language speech such as mixed Chinese and English, which goes through the Auto (automatic language detection) path. Summaries and Q&A answers are generated in the cloud by a language model. Tell others in the room if they must know. You can delete stored history from Account.',
+    'The first time you enable the microphone: audio in Listen is sent to AssemblyAI for cloud transcription, because Listen uses automatic language detection, and that applies for the whole session, not only when you tap Start. Translate transcribes on the device only when you pick a specific From language instead of Auto (the Auto-detect choice in the picker), the system supports it, and the language pack is installed; when From is Auto, or when any of these conditions is unmet, Translate sends audio to AssemblyAI as well. Summaries and Q&A answers are generated in the cloud by a language model. Tell others in the room if they must know. You can delete a saved session in History.',
   consentLinksPrefix: 'Read the',
   consentPrivacyLink: 'privacy policy',
   consentLinksJoin: 'and',
@@ -342,7 +341,6 @@ export const ZH_IPHONE_COPY: IphoneCopy = {
   keepRecordingHelp: '继续这场会话，先不保存。点「保存」后才会进入「历史」。',
   saveAudioLabel: '保存音频',
   saveAudioHelp: '音频在账号里保留 30 天。取消勾选则只留笔记。',
-  listenAny: '听写 · 任意语言',
   notesSheetHelp: '笔记只用这种语言写',
   enhance: '更准确',
   confirmStatus: '翻译前确认中',
@@ -366,7 +364,7 @@ export const ZH_IPHONE_COPY: IphoneCopy = {
   stopListeningFirst: '请先结束听写',
   consentTitle: '开始录音前',
   consentBody:
-    '第一次打开麦克风时，Nodpilot 默认在本机转写。当某一场次不使用本机转写时，音频会送到云端转写（AssemblyAI）——例如语言包未安装，或中英文混说等多语言混合，这类会走「自动」（自动识别语言）路径。摘要和问答在云端由语言模型生成。如果在场的人需要知情，请先告知。可在账户里删除已存记录。',
+    '第一次打开麦克风时：「听写」使用自动语言识别，所以音频会送到 AssemblyAI 进行云端转写。整场会话都走云端，不只是点「开始」的那一刻。「翻译」只有在「从」里选了具体语言（不是「自动」）、系统支持、且语言包已安装时才在本机转写；「从」是「自动」（即选项里的「自动识别」），或任一条件不满足时，「翻译」的音频也会送到 AssemblyAI。摘要和问答在云端由语言模型生成。如果在场的人需要知情，请先告知。已保存的会话可以在「历史」里删除。',
   consentLinksPrefix: '请阅读',
   consentPrivacyLink: '隐私政策',
   consentLinksJoin: '和',

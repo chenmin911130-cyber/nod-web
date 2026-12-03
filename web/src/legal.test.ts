@@ -17,8 +17,17 @@ function mustNot(needle: string) {
   }
 }
 
-must('Last updated: 2026-12-03', 'privacy last-updated line')
-must('Transcription runs on the device by default', 'privacy on-device transcription')
+must('Last updated: 2026-12-04', 'privacy last-updated line')
+must(
+  'audio in Listen is sent to AssemblyAI for cloud transcription, because Listen uses automatic language detection',
+  'privacy Listen cloud transcription',
+)
+must('whole session', 'privacy Listen cloud for the whole session')
+must('the Auto-detect choice in the Translate From picker', 'privacy Translate Auto-detect label')
+must(
+  'the next session you start in that language uses AssemblyAI',
+  'privacy mid-session failure routing',
+)
 must('AssemblyAI', 'privacy cloud transcription provider')
 must('Ollama', 'privacy language-model provider')
 must('DeepSeek', 'privacy fallback language-model provider')
@@ -37,7 +46,9 @@ must('不承诺音频或文字只保留在设备上', 'privacy Chinese limits cl
 must(CONTACT_EMAIL, 'privacy contact email')
 must('本政策', 'privacy Chinese policy wording')
 must('说明', 'privacy Chinese limits heading')
-must('转写默认在本机完成', 'privacy Chinese on-device transcription')
+must('「听写」里没有语言选择', 'privacy Chinese Listen cloud transcription')
+must('整场会话都走云端', 'privacy Chinese Listen cloud for the whole session')
+must('「翻译」只有在以下条件全部成立时才在本机转写', 'privacy Chinese Translate conditions')
 must('删除账号', 'privacy Chinese account deletion')
 must('13 岁', 'privacy Chinese children')
 must('输入要翻译的文字', 'privacy typed translation')
@@ -63,6 +74,15 @@ for (const forbidden of [
   'free public testing',
   'stays on the device only',
   'streamed to AssemblyAI',
+  'Listen (dictation)',
+  'Listen（听写）',
+  'Listen 里没有语言选择',
+  'delete stored history from Account',
+  '账户页删除已存储的历史',
+  'transcription runs on the device by default',
+  '转写默认在本机完成',
+  'switches to cloud transcription automatically',
+  '会自动改用云端转写',
   'health',
   '健康',
   'performance guarantees',

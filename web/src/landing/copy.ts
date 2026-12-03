@@ -203,7 +203,7 @@ export const COPY = {
       'The web app hears your browser microphone. It cannot capture system audio from Zoom or Teams. iPhone uses the phone mic; Watch can be the mic for Live Q&A and Translate. Windows desktop is a separate product, not in this test.',
     faq3H: 'Where does the audio go?',
     faq3P:
-      'On iPhone, transcription runs on the device by default. It uses cloud transcription with AssemblyAI when on-device transcription is not used for that session — for example a language pack that is not installed, or mixed-language speech such as mixed Chinese and English, which goes through the Auto (automatic language detection) path. The web app transcribes in the cloud with AssemblyAI. Summaries and Q&A answers are generated in the cloud by a language model. You confirm this before the microphone turns on. After you stop, Save stores the session. Continue session keeps the same session going, and nothing is saved until you tap Save. Saved sessions stay in History for 30 days, and you can delete stored history from Account.',
+      'On iPhone, audio in Listen is sent to AssemblyAI for cloud transcription, because Listen uses automatic language detection, and that applies for the whole session, not only when you tap Start. Translate transcribes on the device only when you pick a specific From language instead of Auto (the Auto-detect choice in the picker), the system supports it, and the language pack is installed; when From is Auto, or when any of these conditions is unmet, Translate sends audio to AssemblyAI as well. The web app transcribes in the cloud with AssemblyAI. Summaries and Q&A answers are generated in the cloud by a language model. You confirm this before the microphone turns on. After you stop, Save stores the session. Continue session keeps the same session going, and nothing is saved until you tap Save. Saved sessions stay in History for 30 days, and you can delete a saved session in History.',
     faq4H: 'Is Nodpilot free?',
     faq4P:
       'Yes. Nodpilot is in free public testing. There is no subscription checkout on the site. If we ever charge, we will say so before you pay.',
@@ -415,7 +415,7 @@ export const COPY = {
       '网页版只听浏览器麦克风，无法采集 Zoom 或 Teams 的系统声。iPhone 用手机麦；Live Q&A 和 Translate 可以用手表麦。Windows 桌面是另一条产品，不在这次测试里。',
     faq3H: '音频去哪了？',
     faq3P:
-      'iPhone 上，转写默认在本机完成，使用手机自带的语音引擎。当某一场次不使用本机转写时，会改用云端转写（AssemblyAI）——例如语言包未安装，或中英文混说等多语言混合，这类会走「自动」（自动识别语言）路径。网页版在云端用 AssemblyAI 转写。摘要和问答在云端由语言模型生成。打开麦克风前会请你确认。结束后点「保存」会把这会话存进 History；点「继续会话」会接着这场会话，不点「保存」就什么都不保存。已保存的会话在 30 天内可找回，也可在账户页删除已存储的历史。',
+      'iPhone 上，「听写」使用自动语言识别，所以音频会送到 AssemblyAI 进行云端转写。整场会话都走云端，不只是点「开始」的那一刻。「翻译」只有在「从」里选了具体语言（不是「自动」）、系统支持、且语言包已安装时才在本机转写；「从」是「自动」（即选项里的「自动识别」），或任一条件不满足时，「翻译」的音频也会送到 AssemblyAI。网页版在云端用 AssemblyAI 转写。摘要和问答在云端由语言模型生成。打开麦克风前会请你确认。结束后点「保存」会把这会话存进「历史」；点「继续会话」会接着这场会话，不点「保存」就什么都不保存。已保存的会话会在「历史」中保留 30 天，也可以在「历史」里删除已保存的会话。',
     faq4H: 'Nodpilot 免费吗？',
     faq4P: '是。Nodpilot 处于免费公开测试，网站上没有订阅结账。若以后收费，会在你付款前明确告知。',
     ctaH2a: '多听一点。',

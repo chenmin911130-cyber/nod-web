@@ -1,4 +1,4 @@
-Last updated: 2026-12-03
+Last updated: 2026-12-04
 
 ## English
 
@@ -6,9 +6,9 @@ Nodpilot helps you follow a meeting, lecture, or Live Q&A and keep notes. This p
 
 **Microphone.** Nodpilot uses the microphone only after you tap Start. If you already started a session, listening can continue while the screen is locked, and a local notice on the device lets you tap to return to the app.
 
-**Audio and transcription.** Transcription runs on the device by default, using the phone's own speech engine. Audio is sent to the cloud for transcription when on-device transcription is not used for that session — for example an unsupported device or OS version, the language set to Auto (automatic language detection), a language pack that is not installed, or an on-device failure. In those cases Nodpilot switches to cloud transcription automatically; the cloud transcription service is AssemblyAI.
+**Audio and transcription.** On iPhone, audio in Listen is sent to AssemblyAI for cloud transcription, because Listen uses automatic language detection, and that applies for the whole session, not only when you tap Start. Listen has no language picker. Translate transcribes on the device only when all of these hold: you pick a specific From language instead of Auto (the Auto-detect choice in the Translate From picker), the system supports it, and the language pack is installed and usable. In every other case — From is Auto, an unsupported device or OS version, a language pack that is not installed, a language that already failed once in this app run, a server kill switch, a capability probe that times out, or an on-device start that fails — Translate sends audio to AssemblyAI as well. If on-device transcription fails partway through a session, that session does not switch to the cloud; the failure is remembered for the rest of the app run, and the next session you start in that language uses AssemblyAI.
 
-**Text and translation.** Translation runs on the device by default, using the system translation pack. If the pack is missing, or the device or OS cannot translate a language, translation falls back to the cloud in the same way. Summaries and Q&A answers are generated in the cloud: the text of the session is sent to our servers, where a language model writes the summary and answers your Live Q&A questions.
+**Text and translation.** Text you type to translate runs on the device by default, using the system translation pack. If the pack is missing, or the device or OS cannot translate a language, typed translation falls back to the cloud. Translation of speech in the Translate tab is done on our servers by the language models listed below. Summaries and Q&A answers are generated in the cloud: the text of the session is sent to our servers, where a language model writes the summary and answers your Live Q&A questions.
 
 **Notes and History.** Notes you write and sessions you save appear in History so you can review them later. If you sign in, account and session details support that experience. Non-secret display settings, such as the interface language, stay on the device and only affect what you see.
 
@@ -41,7 +41,7 @@ It does not delete your Apple or Google account itself. Some records may remain:
 
 **Children.** Nodpilot is not directed to children under 13, and we do not knowingly collect data from them. Contact us and we will delete it.
 
-**Limits.** This policy does not promise that audio or text is confined to the device: on-device transcription and translation both have a cloud fallback, and summaries and Q&A are generated in the cloud.
+**Limits.** This policy does not promise that audio or text is confined to the device: on-device transcription and typed translation both have a cloud fallback, and summaries and Q&A are generated in the cloud.
 
 **Contact.** Email [{{CONTACT_EMAIL}}](mailto:{{CONTACT_EMAIL}}).
 
@@ -51,9 +51,9 @@ Nodpilot 帮你在会议、课堂或现场问答中跟上内容，并保存笔�
 
 **麦克风。** 只有在你点「开始」后，Nodpilot 才会使用麦克风。如果你已经点了「开始」，锁屏后仍可继续听写；设备上会显示一条本地提示，点按可返回应用。
 
-**音频与转写。** 转写默认在本机完成，使用手机自带的语音引擎。当某一场次不使用本机转写时，音频会发送到云端转写——例如设备或系统版本不支持、语言设为「自动」（自动识别语言）、语言包未安装，或本机转写出错。此时 Nodpilot 会自动改用云端转写，云端转写服务是 AssemblyAI。
+**音频与转写。** iPhone 上，「听写」使用自动语言识别，所以音频会送到 AssemblyAI 进行云端转写。整场会话都走云端，不只是点「开始」的那一刻。「听写」里没有语言选择。「翻译」只有在以下条件全部成立时才在本机转写：「从」里选了具体语言，而不是「自动」（即「翻译」的「从」选项里的「自动识别」）、系统支持、且语言包已安装并可用。其他情况——「从」是「自动」、设备或系统版本不支持、语言包未安装、该语言在本次应用运行中已经失败过一次、服务器端的停用开关、能力探测超时，或本机启动失败——「翻译」的音频也会送到 AssemblyAI。如果本机转写在会话中途出错，这一场不会切换到云端；本次应用运行会记住这次失败，之后你用该语言开始的下一场会走 AssemblyAI。
 
-**文字与翻译。** 翻译默认在本机完成，使用系统的翻译语言包。如果语言包缺失，或设备与系统无法翻译某种语言，翻译会以同样的方式回退到云端。摘要和问答在云端生成：场次的文字会发送到我们的服务器，由语言模型生成摘要并回答现场问答的问题。
+**文字与翻译。** 你输入要翻译的文字：默认在本机完成，使用系统的翻译语言包。如果语言包缺失，或设备与系统无法翻译某种语言，输入文字的翻译会回退到云端。「翻译」页里语音内容的翻译由我们服务器上使用的语言模型完成（见下方服务商列表）。摘要和问答在云端生成：场次的文字会发送到我们的服务器，由语言模型生成摘要并回答现场问答的问题。
 
 **笔记与历史。** 你写的笔记和保存的场次会出现在「历史」中，方便之后回看。如果你已登录，账户与场次信息用于支持这项功能。界面语言等非机密设置只保存在设备上，仅影响你看到的显示。
 
@@ -86,6 +86,6 @@ Nodpilot 帮你在会议、课堂或现场问答中跟上内容，并保存笔�
 
 **儿童。** Nodpilot 不面向 13 岁以下的儿童，我们也不会在知情的情况下收集他们的数据。请联系我们，我们会将其删除。
 
-**说明。** 本政策不承诺音频或文字只保留在设备上：本机转写和翻译都有云端回退，摘要和问答也在云端生成。
+**说明。** 本政策不承诺音频或文字只保留在设备上：本机转写和输入文字的翻译都有云端回退，摘要和问答也在云端生成。
 
 **联系我们。** 发邮件到 [{{CONTACT_EMAIL}}](mailto:{{CONTACT_EMAIL}})。
