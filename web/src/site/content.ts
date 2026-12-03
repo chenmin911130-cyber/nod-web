@@ -42,7 +42,7 @@ Typed translation: text you type to translate is translated on the device when t
 
 It does not delete your Apple or Google account itself. Some records may remain: feedback messages you sent us, sign-in code records, and limited security/event logs on our servers; email [{{CONTACT_EMAIL}}](mailto:{{CONTACT_EMAIL}}) and we will remove them on request. Copies held by third-party providers are governed by their terms.
 
-**Data we collect, no selling, no tracking.** This list matches our App Store privacy label: email address and name (for sign-in and your account, and your email if you send feedback), user ID, audio, other user content (transcripts, translations, questions, answers, notes, attached files, and text you type to translate), feedback you send, and usage counts (sessions, transcription time, AI usage) for plan limits. All of it is linked to your account, used only to provide the app and support, and not used for tracking. We do not sell your personal data and do not use it for advertising. The app contains no advertising, tracking or analytics SDK and does not ask to track you across other apps and sites. On our website (not the app) we keep simple first-party event counts (event name, page and IP address, not linked to an account) and use Cloudflare for delivery and Clerk for web sign-in.
+**Data we collect, no selling, no tracking.** This list matches our App Store privacy label: email address and name (for sign-in and your account, and your email if you send feedback), user ID, audio, other user content (transcripts, translations, questions, answers, notes, attached files, and text you type to translate), feedback you send, and usage counts (sessions, transcription time, AI usage) for plan limits. All of it is linked to your account, used only to provide the app and support, and not used for tracking. We do not sell your personal data and do not use it for advertising. The app contains no advertising, tracking or analytics SDK and does not ask to track you across other apps and sites. On our website (not the app) we keep simple first-party event counts (event name, page and IP address, not linked to an account) and use Cloudflare for delivery and Clerk for web sign-in. Our servers also keep operation logs that carry your account ID. We use them only to make the app work and to troubleshoot problems, never for advertising or tracking.
 
 **Children.** Nodpilot is not directed to children under 13, and we do not knowingly collect data from them. Contact us and we will delete it.
 
@@ -87,7 +87,7 @@ Nodpilot 帮你在会议、课堂或现场问答中跟上内容，并保存笔�
 
 它不会删除你的 Apple 或 Google 账号本身。有些记录可能保留：你发送给我们的反馈、登录验证码记录，以及服务器上有限的安全/事件日志；发邮件到 [{{CONTACT_EMAIL}}](mailto:{{CONTACT_EMAIL}})，我们会按你的要求删除。第三方服务商保存的副本按其条款处理。
 
-**我们收集的数据，不出售、不跟踪。** 这份清单与我们的 App Store 隐私标签一致：邮箱地址和姓名（用于登录和账号；如果你发送反馈，也包括你的邮箱）、用户 ID、音频、其他用户内容（转写、翻译、问题、回答、笔记、附加文件，以及你输入要翻译的文字）、你发送的反馈，以及用于套餐限额的使用次数（场次、转写时长、AI 使用量）。这些数据都与你的账号关联，仅用于提供应用和支持，不用于跟踪。我们不会出售你的个人数据，也不会将其用于广告。应用内没有广告、跟踪或分析 SDK，也不会请求跨其他应用和网站跟踪你。在我们的网站（不是应用）上，我们会记录简单的第一方事件计数（事件名称、页面和 IP 地址，不与账号关联），并使用 Cloudflare 提供访问、Clerk 处理网页登录。
+**我们收集的数据，不出售、不跟踪。** 这份清单与我们的 App Store 隐私标签一致：邮箱地址和姓名（用于登录和账号；如果你发送反馈，也包括你的邮箱）、用户 ID、音频、其他用户内容（转写、翻译、问题、回答、笔记、附加文件，以及你输入要翻译的文字）、你发送的反馈，以及用于套餐限额的使用次数（场次、转写时长、AI 使用量）。这些数据都与你的账号关联，仅用于提供应用和支持，不用于跟踪。我们不会出售你的个人数据，也不会将其用于广告。应用内没有广告、跟踪或分析 SDK，也不会请求跨其他应用和网站跟踪你。在我们的网站（不是应用）上，我们会记录简单的第一方事件计数（事件名称、页面和 IP 地址，不与账号关联），并使用 Cloudflare 提供访问、Clerk 处理网页登录。我们的服务器还会保留带有你账号 ID 的运行/操作日志，仅用于让应用正常运行和排查问题，绝不用于广告或跟踪。
 
 **儿童。** Nodpilot 不面向 13 岁以下的儿童，我们也不会在知情的情况下收集他们的数据。请联系我们，我们会将其删除。
 

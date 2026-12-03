@@ -2,6 +2,10 @@ import { CONSENT_LEAD, CONSENT_USE, CONTACT_EMAIL, TERMS_SERVICE } from './legal
 import { PRIVACY_POLICY } from './site/content'
 
 const privacy = PRIVACY_POLICY.split('{{CONTACT_EMAIL}}').join(CONTACT_EMAIL)
+const ACCOUNT_LOG_SENTENCE_EN =
+  'Our servers also keep operation logs that carry your account ID. We use them only to make the app work and to troubleshoot problems, never for advertising or tracking.'
+const ACCOUNT_LOG_SENTENCE_ZH =
+  '我们的服务器还会保留带有你账号 ID 的运行/操作日志，仅用于让应用正常运行和排查问题，绝不用于广告或跟踪。'
 
 function must(needle: string, name: string) {
   if (!privacy.includes(needle)) throw new Error(`Privacy: missing ${JSON.stringify(needle)}`)
@@ -38,6 +42,14 @@ must('删除账号', 'privacy Chinese account deletion')
 must('13 岁', 'privacy Chinese children')
 must('输入要翻译的文字', 'privacy typed translation')
 must('not saved to History', 'privacy typed translation retention')
+must(ACCOUNT_LOG_SENTENCE_EN, 'privacy account-ID operation logs')
+must(ACCOUNT_LOG_SENTENCE_ZH, 'privacy Chinese account-ID operation logs')
+for (const sentence of [ACCOUNT_LOG_SENTENCE_EN, ACCOUNT_LOG_SENTENCE_ZH]) {
+  if (/\d/.test(sentence)) throw new Error(`Privacy account-log sentence must not contain digits: ${sentence}`)
+  if (/days?|天/i.test(sentence)) {
+    throw new Error(`Privacy account-log sentence must not state a retention period: ${sentence}`)
+  }
+}
 
 for (const forbidden of [
   'draft',

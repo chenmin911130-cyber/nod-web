@@ -4,6 +4,10 @@ import { parseMarkdown } from './site/markdown'
 
 const support = SUPPORT.split('{{CONTACT_EMAIL}}').join(CONTACT_EMAIL)
 const privacy = PRIVACY_POLICY.split('{{CONTACT_EMAIL}}').join(CONTACT_EMAIL)
+const ACCOUNT_LOG_SENTENCE_EN =
+  'Our servers also keep operation logs that carry your account ID. We use them only to make the app work and to troubleshoot problems, never for advertising or tracking.'
+const ACCOUNT_LOG_SENTENCE_ZH =
+  '我们的服务器还会保留带有你账号 ID 的运行/操作日志，仅用于让应用正常运行和排查问题，绝不用于广告或跟踪。'
 
 function must(haystack: string, needle: string, name: string) {
   if (!haystack.includes(needle)) throw new Error(`${name}: missing ${JSON.stringify(needle)}`)
@@ -32,6 +36,9 @@ must(support, '30 days', 'support retention')
 must(support, 'AssemblyAI', 'support cloud fallback')
 must(support, '[privacy policy](/privacy)', 'support links to privacy')
 must(support, CONTACT_EMAIL, 'support account-deletion contact')
+if (/logs/i.test(support) || support.includes('日志')) {
+  throw new Error('support copy must not mention logs')
+}
 
 for (const forbidden of [
   'Watch',
@@ -87,6 +94,14 @@ must(
 )
 must(privacy, '不承诺音频或文字只保留在设备上', 'privacy Chinese limits cloud fallback')
 must(privacy, CONTACT_EMAIL, 'privacy contact email')
+must(privacy, ACCOUNT_LOG_SENTENCE_EN, 'privacy account-ID operation logs')
+must(privacy, ACCOUNT_LOG_SENTENCE_ZH, 'privacy Chinese account-ID operation logs')
+for (const sentence of [ACCOUNT_LOG_SENTENCE_EN, ACCOUNT_LOG_SENTENCE_ZH]) {
+  if (/\d/.test(sentence)) throw new Error(`Privacy account-log sentence must not contain digits: ${sentence}`)
+  if (/days?|天/i.test(sentence)) {
+    throw new Error(`Privacy account-log sentence must not state a retention period: ${sentence}`)
+  }
+}
 
 const blocks = parseMarkdown(SUPPORT, CONTACT_EMAIL)
 const paragraphs = blocks.filter((block) => block.kind === 'p')

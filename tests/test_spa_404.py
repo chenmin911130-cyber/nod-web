@@ -48,6 +48,16 @@ class LegalPageHttpTests(unittest.TestCase):
         self.assertIn("uses the microphone only after you tap Start", body)
         self.assertIn("转写默认在本机完成", body)
         self.assertIn("不承诺音频或文字只保留在设备上", body)
+        self.assertIn(
+            "Our servers also keep operation logs that carry your account ID. "
+            "We use them only to make the app work and to troubleshoot problems, "
+            "never for advertising or tracking.",
+            body,
+        )
+        self.assertIn(
+            "我们的服务器还会保留带有你账号 ID 的运行/操作日志，仅用于让应用正常运行和排查问题，绝不用于广告或跟踪。",
+            body,
+        )
         self.assertNotIn("Listen. Understand. Remember.", body)
         self.assertNotIn("This page is not on Nodpilot.", body)
 

@@ -29,6 +29,15 @@ SUPPORT = (CONTENT_DIR / "support.md").read_text(encoding="utf-8")
 PRIVACY_RENDERED = PRIVACY.replace("{{CONTACT_EMAIL}}", PUBLIC_CONTACT_EMAIL)
 SUPPORT_RENDERED = SUPPORT.replace("{{CONTACT_EMAIL}}", PUBLIC_CONTACT_EMAIL)
 
+ACCOUNT_LOG_SENTENCE_EN = (
+    "Our servers also keep operation logs that carry your account ID. "
+    "We use them only to make the app work and to troubleshoot problems, "
+    "never for advertising or tracking."
+)
+ACCOUNT_LOG_SENTENCE_ZH = (
+    "我们的服务器还会保留带有你账号 ID 的运行/操作日志，仅用于让应用正常运行和排查问题，绝不用于广告或跟踪。"
+)
+
 
 class ContentSyncTests(unittest.TestCase):
     def test_web_and_server_privacy_copy_match(self):
@@ -100,6 +109,25 @@ class PrivacyCopyTests(unittest.TestCase):
                 "performance guarantees",
             ):
                 self.assertNotIn(forbidden, lowered)
+
+
+class AccountLogCopyTests(unittest.TestCase):
+    def test_account_log_sentence_is_in_the_privacy_md_and_rendered_html(self):
+        sources = (PRIVACY, PRIVACY_RENDERED, privacy_page_html(), _ts_template("PRIVACY_POLICY"))
+        for page in sources:
+            self.assertIn(ACCOUNT_LOG_SENTENCE_EN, page)
+            self.assertIn(ACCOUNT_LOG_SENTENCE_ZH, page)
+
+    def test_account_log_sentence_states_no_retention_period(self):
+        for sentence in (ACCOUNT_LOG_SENTENCE_EN, ACCOUNT_LOG_SENTENCE_ZH):
+            self.assertNotRegex(sentence, r"\d")
+            self.assertNotRegex(sentence.lower(), r"days?|天")
+
+    def test_support_page_does_not_mention_logs(self):
+        for page in (SUPPORT_RENDERED, support_page_html(), _ts_template("SUPPORT")):
+            lowered = page.lower()
+            self.assertNotIn("logs", lowered)
+            self.assertNotIn("日志", page)
 
 
 class SupportCopyTests(unittest.TestCase):
