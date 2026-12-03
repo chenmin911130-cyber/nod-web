@@ -2,7 +2,7 @@ import { createRoot } from 'react-dom/client'
 import { PRODUCT_NAME } from './brand'
 import { ensureLocalGuest, fetchMe, getToken, isLocalHost } from './auth'
 import { nativeColdStartSurface } from './nativeColdStart'
-import { installNativeShell, isNativeApp, maybeReturnToNativeApp, nativeGo, rememberNativeReturn } from './native'
+import { installNativeShell, isNativeApp, nativeReturnPlan, nativeGo, rememberNativeReturn, startNativeReturn } from './native'
 import { signalSplashReady } from './splashReady'
 
 const rootEl = document.getElementById('root')
@@ -56,7 +56,12 @@ async function boot() {
   }
   const path = window.location.pathname + window.location.search
   let me = await fetchMe()
-  if (me && maybeReturnToNativeApp(getToken())) return
+  // Paint "Back to the app" before the HTTPS hop; a stale token must not take over the page.
+  const nativeReturn = nativeReturnPlan(getToken())
+  if (me && nativeReturn.showFallback) {
+    startNativeReturn(nativeReturn)
+    return
+  }
   if (isLocalHost()) me = (await ensureLocalGuest()) || me
   else if (!me) me = await ensureLocalGuest()
   if (!me) {

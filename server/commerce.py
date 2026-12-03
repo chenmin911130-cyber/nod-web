@@ -4,6 +4,7 @@ import json
 import logging
 from datetime import timedelta
 from typing import Any
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import RedirectResponse, Response as RawResponse
@@ -17,14 +18,20 @@ from server.otp import OTP_OK, consume_otp, persist_otp, reusable_otp_code, new_
 from server.ratelimit import client_ip
 from server.meter import delete_history_session, delete_user_data, list_history, list_pending_history, plan_of, session_file_key, session_file_url, usage_snapshot
 from server.security import (
+    NATIVE_RETURN_COOKIE,
+    NATIVE_RETURN_PATH,
+    NATIVE_RETURN_REDIRECT_PREFIX,
     cookie_kwargs,
     current_user,
     hash_password,
     hash_token,
     is_local_request,
     issue_jwt,
+    native_return_cookie_kwargs,
     new_id,
     optional_user,
+    read_token,
+    user_from_token,
     valid_email,
     verify_password,
 )
@@ -373,6 +380,58 @@ def login(
 def logout(response: Response):
     response.delete_cookie(key="nod_session", path="/")
     return {"ok": True}
+
+
+@router.post("/api/auth/native-return")
+def native_return_arm(
+    request: Request,
+    response: Response,
+    _: None = Depends(rate_limit("native-return-arm", 20, 60)),
+):
+    """Arm the path-scoped cookie the HTTPS hop reads back.
+
+    The token must not reach this URL: every request line is logged. The existing
+    `nod_session` cookie / Bearer token authenticates; the response only carries the
+    short-lived carrier cookie, never the token in the body or the URL.
+    """
+    token = read_token(request)
+    if not token or user_from_token(token) is None:
+        raise HTTPException(401, "Please sign in")
+    https = request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https"
+    response.set_cookie(value=token, **native_return_cookie_kwargs(https))
+    response.headers["Cache-Control"] = "no-store"
+    return {"ok": True}
+
+
+@router.get("/api/auth/native-return")
+def native_return_hop(
+    request: Request,
+    _: None = Depends(rate_limit("native-return-hop", 30, 60)),
+):
+    """Answer the same-origin HTTPS hop with the custom-scheme callback.
+
+    `ASWebAuthenticationSession` follows this 302 where it misses a script
+    `location.replace('nodpilot://…')` after an async exchange. The token comes from the
+    armed cookie, never from the query string, so no request URL carries it; only the
+    final `Location` header does.
+    """
+    token = (request.cookies.get(NATIVE_RETURN_COOKIE) or "").strip()
+    if not token or user_from_token(token) is None:
+        raise HTTPException(401, "Native return is not armed")
+    https = request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https"
+    hop = RedirectResponse(
+        url=f"{NATIVE_RETURN_REDIRECT_PREFIX}{quote(token, safe='')}",
+        status_code=302,
+    )
+    hop.headers["Cache-Control"] = "no-store"
+    hop.delete_cookie(
+        key=NATIVE_RETURN_COOKIE,
+        path=NATIVE_RETURN_PATH,
+        secure=https,
+        httponly=True,
+        samesite="lax",
+    )
+    return hop
 
 
 @router.post("/api/auth/clerk")
