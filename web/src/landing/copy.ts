@@ -203,7 +203,7 @@ export const COPY = {
       'The web app hears your browser microphone. It cannot capture system audio from Zoom or Teams. iPhone uses the phone mic; Watch can be the mic for Live Q&A and Translate. Windows desktop is a separate product, not in this test.',
     faq3H: 'Where does the audio go?',
     faq3P:
-      'Speech is sent to AssemblyAI for transcription and to DeepSeek for translation, answers, and notes. You confirm this before the microphone turns on. Save with Keep recording stores the WAV for 30 days; you can turn that off. You can delete stored history from Account.',
+      'Speech is sent to AssemblyAI for transcription and to DeepSeek for translation, answers, and notes. You confirm this before the microphone turns on. After you stop, Save stores the session. Continue session keeps the same session going, and nothing is saved until you tap Save. Saved sessions stay in History for 30 days, and you can delete stored history from Account.',
     faq4H: 'Is Nodpilot free?',
     faq4P:
       'Yes. Nodpilot is in free public testing. There is no subscription checkout on the site. If we ever charge, we will say so before you pay.',
@@ -415,7 +415,7 @@ export const COPY = {
       '网页版只听浏览器麦克风，无法采集 Zoom 或 Teams 的系统声。iPhone 用手机麦；Live Q&A 和 Translate 可以用手表麦。Windows 桌面是另一条产品，不在这次测试里。',
     faq3H: '音频去哪了？',
     faq3P:
-      '语音会送到 AssemblyAI 转写，文本到 DeepSeek 生成翻译、回答和笔记。打开麦克风前会请你确认。Save 时勾 Keep recording 会把 WAV 留 30 天，可以关掉。可在账户页删除已存储的历史。',
+      '语音会送到 AssemblyAI 转写，文本到 DeepSeek 生成翻译、回答和笔记。打开麦克风前会请你确认。结束后点「保存」会把这会话存进 History；点「继续会话」会接着这场会话，不点「保存」就什么都不保存。已保存的会话在 30 天内可找回，也可在账户页删除已存储的历史。',
     faq4H: 'Nodpilot 免费吗？',
     faq4P: '是。Nodpilot 处于免费公开测试，网站上没有订阅结账。若以后收费，会在你付款前明确告知。',
     ctaH2a: '多听一点。',
