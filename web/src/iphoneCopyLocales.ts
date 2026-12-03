@@ -147,7 +147,7 @@ export const EN_IPHONE_COPY = {
   stopListeningFirst: 'Stop listening first',
   consentTitle: 'Before you start recording',
   consentBody:
-    'The first time you enable the microphone: Listen (dictation) always sends audio to AssemblyAI in the cloud, and Translate transcribes on the device only when you pick a specific From language instead of Auto, the system supports it, and the language pack is installed; in every other case Translate sends audio to AssemblyAI as well. Summaries and Q&A answers are generated in the cloud by a language model. Tell others in the room if they must know. You can delete stored history from Account.',
+    'The first time you enable the microphone: audio in Listen is sent to AssemblyAI for cloud transcription, because Listen uses automatic language detection, and that applies for the whole session, not only when you tap Start. Translate transcribes on the device only when you pick a specific From language instead of Auto (the Auto-detect choice in the picker), the system supports it, and the language pack is installed; when From is Auto-detect, or when any of these conditions is unmet, Translate sends audio to AssemblyAI as well. Summaries and Q&A answers are generated in the cloud by a language model. Tell others in the room if they must know. You can delete a saved session in History.',
   consentLinksPrefix: 'Read the',
   consentPrivacyLink: 'privacy policy',
   consentLinksJoin: 'and',
@@ -366,7 +366,7 @@ export const ZH_IPHONE_COPY: IphoneCopy = {
   stopListeningFirst: '请先结束听写',
   consentTitle: '开始录音前',
   consentBody:
-    '第一次打开麦克风时：Listen（听写）的音频总是送到云端，由 AssemblyAI 转写；Translate 只有在「从」里选了具体语言（不是「自动」）、系统支持、且语言包已安装时才在本机转写，其他情况音频也送到 AssemblyAI。摘要和问答在云端由语言模型生成。如果在场的人需要知情，请先告知。可在账户里删除已存记录。',
+    '第一次打开麦克风时：「听写」使用自动语言识别，所以音频会送到 AssemblyAI 进行云端转写。整场会话都走云端，不只是点「开始」的那一刻。「翻译」只有在「从」里选了具体语言（不是「自动」）、系统支持、且语言包已安装时才在本机转写；「从」是「自动」（即选项里的「自动识别」），或任一条件不满足时，「翻译」的音频也会送到 AssemblyAI。摘要和问答在云端由语言模型生成。如果在场的人需要知情，请先告知。已保存的会话可以在「历史」里删除。',
   consentLinksPrefix: '请阅读',
   consentPrivacyLink: '隐私政策',
   consentLinksJoin: '和',

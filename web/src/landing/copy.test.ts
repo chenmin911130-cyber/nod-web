@@ -85,9 +85,11 @@ for (const oldLead of [
 }
 
 const enAudio = [
-  'Listen (dictation) always sends audio to AssemblyAI',
+  'audio in Listen is sent to AssemblyAI for cloud transcription, because Listen uses automatic language detection',
+  'whole session',
   'AssemblyAI',
   'specific From language instead of Auto',
+  'Auto-detect',
   'language pack is installed',
   'web app transcribes in the cloud',
   'language model',
@@ -98,9 +100,49 @@ for (const want of enAudio) {
   }
 }
 
-const zhAudio = ['Listen（听写）的音频总是送到云端', 'AssemblyAI', '「从」里选了具体语言', '语言包已安装', '网页版', '语言模型']
+const zhAudio = [
+  '「听写」使用自动语言识别，所以音频会送到 AssemblyAI 进行云端转写',
+  '整场会话都走云端',
+  'AssemblyAI',
+  '「翻译」只有在「从」里选了具体语言',
+  '「自动识别」',
+  '语言包已安装',
+  '网页版',
+  '语言模型',
+]
 for (const want of zhAudio) {
   if (!COPY.zh.faq3P.includes(want)) {
     throw new Error(`zh FAQ must say where audio goes: missing ${want} — ${COPY.zh.faq3P}`)
+  }
+}
+
+for (const staleLead of [
+  'Listen (dictation) always sends',
+  'Listen（听写）的音频总是送到云端',
+]) {
+  if (COPY.en.faq3P.includes(staleLead) || COPY.zh.faq3P.includes(staleLead)) {
+    throw new Error(`FAQ must not keep the first-commit Listen lead: ${staleLead}`)
+  }
+}
+
+for (const latinLabel of ['Listen', 'Translate', 'From']) {
+  if (COPY.zh.faq3P.includes(latinLabel)) {
+    throw new Error(`zh FAQ must use「听写」/「翻译」/「从」, not ${latinLabel}`)
+  }
+}
+
+if (!COPY.en.faq3P.includes('delete a saved session in History')) {
+  throw new Error(`en FAQ must say a saved session is deleted in History: ${COPY.en.faq3P}`)
+}
+if (!COPY.zh.faq3P.includes('在「历史」里删除已保存的会话')) {
+  throw new Error(`zh FAQ must say a saved session is deleted in「历史」: ${COPY.zh.faq3P}`)
+}
+for (const staleDeletion of [
+  'delete stored history from Account',
+  '账户页删除已存储的历史',
+  '账户里删除已存记录',
+]) {
+  if (COPY.en.faq3P.includes(staleDeletion) || COPY.zh.faq3P.includes(staleDeletion)) {
+    throw new Error(`FAQ must not delete saved sessions from Account: ${staleDeletion}`)
   }
 }

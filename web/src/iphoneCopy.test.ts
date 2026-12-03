@@ -409,13 +409,15 @@ for (const body of [IPHONE_COPY.consentBody, zh.consentBody]) {
 }
 
 const enConsent = [
-  'Listen (dictation) always sends audio to AssemblyAI',
+  'audio in Listen is sent to AssemblyAI for cloud transcription, because Listen uses automatic language detection',
+  'whole session',
   'AssemblyAI',
   'specific From language instead of Auto',
+  'Auto-detect',
   'language pack is installed',
   'language model',
   'Tell others in the room if they must know',
-  'delete stored history from Account',
+  'delete a saved session in History',
 ]
 for (const want of enConsent) {
   if (!IPHONE_COPY.consentBody.includes(want)) {
@@ -423,10 +425,45 @@ for (const want of enConsent) {
   }
 }
 
-const zhConsent = ['Listen（听写）的音频总是送到云端', 'AssemblyAI', '「从」里选了具体语言', '语言包已安装', '语言模型', '在场的人需要知情', '删除已存记录']
+const zhConsent = [
+  '「听写」使用自动语言识别，所以音频会送到 AssemblyAI 进行云端转写',
+  '整场会话都走云端',
+  'AssemblyAI',
+  '「翻译」只有在「从」里选了具体语言',
+  '「自动识别」',
+  '语言包已安装',
+  '语言模型',
+  '在场的人需要知情',
+  '在「历史」里删除',
+]
 for (const want of zhConsent) {
   if (!zh.consentBody.includes(want)) {
     throw new Error(`zh iPhone consent must say where audio goes: missing ${want}`)
+  }
+}
+
+for (const staleLead of [
+  'Listen (dictation) always sends',
+  'Listen（听写）的音频总是送到云端',
+]) {
+  if (IPHONE_COPY.consentBody.includes(staleLead) || zh.consentBody.includes(staleLead)) {
+    throw new Error(`iPhone consent must not keep the first-commit Listen lead: ${staleLead}`)
+  }
+}
+
+for (const latinLabel of ['Listen', 'Translate', 'From']) {
+  if (zh.consentBody.includes(latinLabel)) {
+    throw new Error(`zh iPhone consent must use「听写」/「翻译」/「从」, not ${latinLabel}`)
+  }
+}
+
+for (const staleDeletion of [
+  'delete stored history from Account',
+  '账户页删除已存储的历史',
+  '可在账户里删除已存记录',
+]) {
+  if (IPHONE_COPY.consentBody.includes(staleDeletion) || zh.consentBody.includes(staleDeletion)) {
+    throw new Error(`iPhone consent must not delete saved sessions from Account: ${staleDeletion}`)
   }
 }
 

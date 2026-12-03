@@ -6,7 +6,7 @@ Nodpilot helps you follow a meeting, lecture, or Live Q&A and keep notes. This p
 
 **Microphone.** Nodpilot uses the microphone only after you tap Start. If you already started a session, listening can continue while the screen is locked, and a local notice on the device lets you tap to return to the app.
 
-**Audio and transcription.** On iPhone, Listen (dictation) always sends audio to AssemblyAI in the cloud; Listen has no language picker. Translate transcribes on the device only when all of these hold: you pick a specific From language instead of Auto (the automatic language detection choice in the Translate From control), the system supports it, and the language pack is installed and usable. In every other case — Auto, an unsupported device or OS version, a language pack that is not installed, or a language that already failed once in this app run — Translate sends audio to AssemblyAI as well. If on-device transcription fails partway through a session, that session does not switch to the cloud; the failure is remembered for the rest of the app run, and the next session you start in that language uses AssemblyAI.
+**Audio and transcription.** On iPhone, audio in Listen is sent to AssemblyAI for cloud transcription, because Listen uses automatic language detection, and that applies for the whole session, not only when you tap Start. Listen has no language picker. Translate transcribes on the device only when all of these hold: you pick a specific From language instead of Auto (the Auto-detect choice in the Translate From picker), the system supports it, and the language pack is installed and usable. In every other case — From is Auto-detect, an unsupported device or OS version, a language pack that is not installed, or a language that already failed once in this app run — Translate sends audio to AssemblyAI as well. If on-device transcription fails partway through a session, that session does not switch to the cloud; the failure is remembered for the rest of the app run, and the next session you start in that language uses AssemblyAI.
 
 **Text and translation.** Translation runs on the device by default, using the system translation pack. If the pack is missing, or the device or OS cannot translate a language, translation falls back to the cloud in the same way. Summaries and Q&A answers are generated in the cloud: the text of the session is sent to our servers, where a language model writes the summary and answers your Live Q&A questions.
 
@@ -51,7 +51,7 @@ Nodpilot 帮你在会议、课堂或现场问答中跟上内容，并保存笔�
 
 **麦克风。** 只有在你点「开始」后，Nodpilot 才会使用麦克风。如果你已经点了「开始」，锁屏后仍可继续听写；设备上会显示一条本地提示，点按可返回应用。
 
-**音频与转写。** iPhone 上，Listen（听写）的音频总是送到云端，由 AssemblyAI 转写；Listen 里没有语言选择。Translate 只有在以下条件全部成立时才在本机转写：「从」里选了具体语言，而不是「自动」（即 Translate「从」控件里的自动识别选项）、系统支持、且语言包已安装并可用。其他情况——「自动」、设备或系统版本不支持、语言包未安装，或该语言在本次应用运行中已经失败过一次——Translate 的音频也会送到 AssemblyAI。如果本机转写在会话中途出错，这一场不会切换到云端；本次应用运行会记住这次失败，之后你用该语言开始的下一场会走 AssemblyAI。
+**音频与转写。** iPhone 上，「听写」使用自动语言识别，所以音频会送到 AssemblyAI 进行云端转写。整场会话都走云端，不只是点「开始」的那一刻。「听写」里没有语言选择。「翻译」只有在以下条件全部成立时才在本机转写：「从」里选了具体语言，而不是「自动」（即「翻译」的「从」选项里的「自动识别」）、系统支持、且语言包已安装并可用。其他情况——「从」是「自动」、设备或系统版本不支持、语言包未安装，或该语言在本次应用运行中已经失败过一次——「翻译」的音频也会送到 AssemblyAI。如果本机转写在会话中途出错，这一场不会切换到云端；本次应用运行会记住这次失败，之后你用该语言开始的下一场会走 AssemblyAI。
 
 **文字与翻译。** 翻译默认在本机完成，使用系统的翻译语言包。如果语言包缺失，或设备与系统无法翻译某种语言，翻译会以同样的方式回退到云端。摘要和问答在云端生成：场次的文字会发送到我们的服务器，由语言模型生成摘要并回答现场问答的问题。
 

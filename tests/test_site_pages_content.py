@@ -69,8 +69,10 @@ class PrivacyCopyTests(unittest.TestCase):
             "说明",
             "Limits",
             "uses the microphone only after you tap Start",
-            "Listen (dictation) always sends audio to AssemblyAI in the cloud",
-            "Listen 里没有语言选择",
+            "audio in Listen is sent to AssemblyAI for cloud transcription, because Listen uses automatic language detection",
+            "whole session",
+            "「听写」里没有语言选择",
+            "「听写」使用自动语言识别，所以音频会送到 AssemblyAI 进行云端转写",
             "not saved to History",
             "输入要翻译的文字",
             "does not promise that audio or text is confined to the device",
@@ -105,6 +107,11 @@ class PrivacyCopyTests(unittest.TestCase):
                 "free public testing",
                 "stays on the device only",
                 "mixed chinese and english",
+                "listen (dictation)",
+                "listen（听写）",
+                "listen 里没有语言选择",
+                "delete stored history from account",
+                "账户页删除已存储的历史",
                 "transcription runs on the device by default",
                 "转写默认在本机完成",
                 "switches to cloud transcription automatically",
@@ -270,7 +277,7 @@ class BilingualLangAttributeTests(unittest.TestCase):
     def test_privacy_marks_only_the_chinese_half(self):
         self._assert_chinese_half_is_marked(
             privacy_page_html(),
-            zh_text="Listen 里没有语言选择",
+            zh_text="「听写」里没有语言选择",
             english_heading="<h2>English</h2>",
             english_text="Listen has no language picker",
         )
