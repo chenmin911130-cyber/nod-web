@@ -1,5 +1,4 @@
-export const PRIVACY_AUDIO =
-  'When you enable the microphone, audio is streamed to AssemblyAI for transcription. Transcript text may be stored on your account. If you leave Keep recording on when you Save, the WAV from that session is stored with your History. You can turn Keep recording off and keep notes only. History sessions and stored recordings are deleted after 30 days, or sooner if you delete them. Everyone using the product sends the same audio and text.'
+export const CONTACT_EMAIL = 'hello@nodpilot.com'
 
 export const TERMS_SERVICE =
   'Nodpilot is an AI Listening Assistant for live transcription, notes, captions, and on-the-spot spoken-answer drafts. During this free public test, access is not sold as a paid plan. Features can change while the product is in early access.'

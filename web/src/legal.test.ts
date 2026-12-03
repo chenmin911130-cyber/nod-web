@@ -1,16 +1,73 @@
-import {
-  CONSENT_LEAD,
-  CONSENT_USE,
-  PRIVACY_AUDIO,
-  TERMS_SERVICE,
-} from './legalCopy'
+import { CONSENT_LEAD, CONSENT_USE, CONTACT_EMAIL, TERMS_SERVICE } from './legalCopy'
+import { PRIVACY_POLICY } from './site/content'
 
-if (/We do not keep the raw audio file/.test(PRIVACY_AUDIO)) {
-  throw new Error('Privacy must not say raw audio is never kept; Keep recording stores WAV')
+const privacy = PRIVACY_POLICY.split('{{CONTACT_EMAIL}}').join(CONTACT_EMAIL)
+const ACCOUNT_LOG_SENTENCE_EN =
+  'Our servers also keep operation logs that carry your account ID. We use them only to make the app work and to troubleshoot problems, never for advertising or tracking.'
+const ACCOUNT_LOG_SENTENCE_ZH =
+  '我们的服务器还会保留带有你账号 ID 的运行/操作日志，仅用于让应用正常运行和排查问题，绝不用于广告或跟踪。'
+
+function must(needle: string, name: string) {
+  if (!privacy.includes(needle)) throw new Error(`Privacy: missing ${JSON.stringify(needle)}`)
 }
 
-if (!/30 days/.test(PRIVACY_AUDIO)) {
-  throw new Error('Privacy must say History / recordings are kept for 30 days')
+function mustNot(needle: string) {
+  if (privacy.toLowerCase().includes(needle.toLowerCase())) {
+    throw new Error(`Privacy must not contain ${JSON.stringify(needle)}`)
+  }
+}
+
+must('Last updated: 2026-12-03', 'privacy last-updated line')
+must('Transcription runs on the device by default', 'privacy on-device transcription')
+must('AssemblyAI', 'privacy cloud transcription provider')
+must('Ollama', 'privacy language-model provider')
+must('DeepSeek', 'privacy fallback language-model provider')
+must('ElevenLabs', 'privacy text-to-speech provider')
+must('Clerk', 'privacy web sign-in provider')
+must('uses the microphone only after you tap Start', 'privacy microphone start')
+must('under 13', 'privacy children')
+must('30 days', 'privacy retention')
+must('Delete account', 'privacy account deletion')
+must('Limits', 'privacy limits section')
+must(
+  'does not promise that audio or text is confined to the device',
+  'privacy limits cloud fallback',
+)
+must('不承诺音频或文字只保留在设备上', 'privacy Chinese limits cloud fallback')
+must(CONTACT_EMAIL, 'privacy contact email')
+must('本政策', 'privacy Chinese policy wording')
+must('说明', 'privacy Chinese limits heading')
+must('转写默认在本机完成', 'privacy Chinese on-device transcription')
+must('删除账号', 'privacy Chinese account deletion')
+must('13 岁', 'privacy Chinese children')
+must('输入要翻译的文字', 'privacy typed translation')
+must('not saved to History', 'privacy typed translation retention')
+must(ACCOUNT_LOG_SENTENCE_EN, 'privacy account-ID operation logs')
+must(ACCOUNT_LOG_SENTENCE_ZH, 'privacy Chinese account-ID operation logs')
+for (const sentence of [ACCOUNT_LOG_SENTENCE_EN, ACCOUNT_LOG_SENTENCE_ZH]) {
+  if (/\d/.test(sentence)) throw new Error(`Privacy account-log sentence must not contain digits: ${sentence}`)
+  if (/days?|天/i.test(sentence)) {
+    throw new Error(`Privacy account-log sentence must not state a retention period: ${sentence}`)
+  }
+}
+
+for (const forbidden of [
+  'draft',
+  '本草案',
+  'Aria',
+  'OpenRouter',
+  'Watch',
+  'Live Activity',
+  'Keep recording',
+  'medical',
+  'free public testing',
+  'stays on the device only',
+  'streamed to AssemblyAI',
+  'health',
+  '健康',
+  'performance guarantees',
+]) {
+  mustNot(forbidden)
 }
 
 if (/interview rehearsal/.test(TERMS_SERVICE)) {
