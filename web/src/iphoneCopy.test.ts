@@ -391,4 +391,39 @@ eq(
 )
 eq(zh.speechLockHelp, '只转写所选语言；多语言场合请选自动识别。', 'zh speech lock help')
 
+const staleConsent = [
+  'sends audio to AssemblyAI',
+  '把音频发给 AssemblyAI',
+  '把音频发送给 AssemblyAI',
+]
+for (const body of [IPHONE_COPY.consentBody, zh.consentBody]) {
+  for (const bad of staleConsent) {
+    if (body.includes(bad)) {
+      throw new Error(`iPhone consent must not claim all audio goes to AssemblyAI: ${bad}`)
+    }
+  }
+}
+
+const enConsent = [
+  'on the device by default',
+  'AssemblyAI',
+  'Auto (automatic language detection)',
+  'mixed Chinese and English',
+  'language model',
+  'Tell others in the room if they must know',
+  'delete stored history from Account',
+]
+for (const want of enConsent) {
+  if (!IPHONE_COPY.consentBody.includes(want)) {
+    throw new Error(`en iPhone consent must say where audio goes: missing ${want}`)
+  }
+}
+
+const zhConsent = ['默认在本机', 'AssemblyAI', '自动识别语言', '中英文混说', '语言模型', '在场的人需要知情', '删除已存记录']
+for (const want of zhConsent) {
+  if (!zh.consentBody.includes(want)) {
+    throw new Error(`zh iPhone consent must say where audio goes: missing ${want}`)
+  }
+}
+
 console.log('iphoneCopy.test.ts ok')
