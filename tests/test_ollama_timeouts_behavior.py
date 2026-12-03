@@ -1100,6 +1100,175 @@ class WatchdogAbortReliabilityTests(_Base):
             httpd.server_close()
         self.assertEqual(len(_watchdog_threads()), baseline)
 
+    # --- connection-pool keep-alive reuse branch (ollama_llm.py:216-241) -----
+
+    @staticmethod
+    def _pool_stream(sock):
+        return SimpleNamespace(
+            get_extra_info=lambda key, _sock=sock: _sock if key == "socket" else None
+        )
+
+    def _pool_connection(self, sock):
+        return SimpleNamespace(
+            _connection=SimpleNamespace(_network_stream=self._pool_stream(sock))
+        )
+
+    def test_sockets_from_pool_match_request_branch_uses_only_matching_request(self):
+        """The ``match_request`` branch must be the only source of the socket.
+
+        The sentinel socket lives only under ``_requests`` for the matching
+        request, so the ``_connections`` loop cannot satisfy the assertion: if
+        the ``if match_request is not None:`` block is deleted (or the call is
+        short-circuited to the ``_connections`` loop) this test fails.
+        """
+        sentinel = object()
+        other_sentinel = object()
+        request = object()
+        other_request = object()
+        pool = SimpleNamespace(
+            _requests=[SimpleNamespace(request=request, connection=self._pool_connection(sentinel))],
+            _connections=[self._pool_connection(other_sentinel)],
+        )
+
+        self.assertEqual(ollama_llm._sockets_from_pool(pool, match_request=request), [sentinel])
+        self.assertEqual(
+            ollama_llm._sockets_from_pool(pool, match_request=other_request), []
+        )
+
+        without_match = ollama_llm._sockets_from_pool(pool)
+        self.assertIn(other_sentinel, without_match)
+        self.assertNotIn(sentinel, without_match)
+
+    def test_trace_registers_socket_from_pool_match_request_branch(self):
+        """``send_request_headers.started`` registers the pool-matched socket.
+
+        Only the ``send_request_headers.started`` trace event is fired: the
+        ``connection.connect_tcp.complete`` / ``connection.start_tls.complete``
+        path would register sockets on its own and hide a missing pool loop.
+        """
+        sentinel = object()
+        other_sentinel = object()
+        request = object()
+        other_request = object()
+        pool = SimpleNamespace(
+            _requests=[SimpleNamespace(request=request, connection=self._pool_connection(sentinel))],
+            _connections=[self._pool_connection(other_sentinel)],
+        )
+
+        controller = ollama_llm.HttpAbortController(pool=pool, label="pool-match")
+        controller.trace("http11.send_request_headers.started", {"request": request})
+        self.assertEqual(controller._sockets, {sentinel})
+
+        other = ollama_llm.HttpAbortController(pool=pool, label="pool-no-match")
+        other.trace("http11.send_request_headers.started", {"request": other_request})
+        self.assertEqual(other._sockets, set())
+
+    def test_deepseek_pool_match_registers_socket_on_genuinely_reused_connection(self):
+        """Request 2 must reuse request 1's TCP connection and hit the pool match.
+
+        ``test_deepseek_abort_on_reused_keepalive_connection`` cannot prove this:
+        its first response ends with the ``data: [DONE]`` sentinel, so the OpenAI
+        SDK stops iterating before h11 reaches DONE and httpcore drops the
+        connection instead of pooling it. The valid payloads below therefore omit
+        ``[DONE]`` (the stream still ends at ``Content-Length``), which is what
+        keeps the socket idle in the pool. The assertions are then: the server
+        sees one client port for every POST, the spy on ``_sockets_from_pool``
+        sees the ``match_request=`` branch return that very socket object, and
+        the watchdog still aborts a stalled request on the reused socket.
+        """
+        baseline = len(_watchdog_threads())
+        ports: list[int] = []
+        calls = {"n": 0}
+
+        class ReuseHandler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, *_args):
+                pass
+
+            def do_POST(self):
+                length = int(self.headers.get("content-length") or 0)
+                if length:
+                    self.rfile.read(length)
+                calls["n"] += 1
+                ports.append(self.client_address[1])
+                if calls["n"] <= 2:
+                    payload = _openai_text('{"summary":"reused","takeaways":[]}').encode()
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/event-stream")
+                    self.send_header("Content-Length", str(len(payload)))
+                    self.send_header("Connection", "keep-alive")
+                    self.end_headers()
+                    self.wfile.write(payload)
+                    self.wfile.flush()
+                    return
+                try:
+                    _headers(self)
+                    _chunk(self, _openai_text('{"summary":'))
+                    time.sleep(2.0)
+                except (BrokenPipeError, ConnectionResetError, OSError):
+                    pass
+                self.close_connection = True
+
+        httpd = ThreadingHTTPServer(("127.0.0.1", 0), ReuseHandler)
+        httpd.daemon_threads = True
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        base = f"http://127.0.0.1:{httpd.server_address[1]}/v1"
+        client = openai.OpenAI(api_key="x", base_url=base, max_retries=0)
+        real_sockets_from_pool = ollama_llm._sockets_from_pool
+        matched: list[list] = []
+
+        def _spy(pool, *, match_request=None):
+            found = real_sockets_from_pool(pool, match_request=match_request)
+            if match_request is not None:
+                matched.append(list(found))
+            return found
+
+        try:
+            with mock.patch("server.app.ollama_configured", return_value=False):
+                with mock.patch.object(ollama_llm, "_sockets_from_pool", _spy), mock.patch.multiple(
+                    "server.app",
+                    OLLAMA_NOTES_DEEPSEEK_BUDGET_S=1.5,
+                ):
+                    first = _run_validated(_notes_pipe([]), client)
+                    first_sockets = [sock for group in matched for sock in group]
+                    matched.clear()
+                    second = _run_validated(_notes_pipe([]), client)
+                    second_sockets = [sock for group in matched for sock in group]
+                with mock.patch.object(ollama_llm, "_sockets_from_pool", _spy), mock.patch.multiple(
+                    "server.app",
+                    OLLAMA_NOTES_DEEPSEEK_BUDGET_S=0.5,
+                ):
+                    events: list[dict] = []
+                    started = time.monotonic()
+                    stalled = _run_validated(_notes_pipe(events), client)
+                    elapsed = time.monotonic() - started
+            self.assertIsNotNone(first)
+            self.assertEqual(json.loads(first[0])["summary"], "reused")
+            self.assertIsNotNone(second)
+            self.assertEqual(json.loads(second[0])["summary"], "reused")
+
+            # Reuse is a property of the socket, not of the notes ladder: the
+            # server must have seen both successful POSTs on one client port.
+            self.assertEqual(len(ports), 3)
+            self.assertEqual(ports[1], ports[0])
+            self.assertEqual(ports[2], ports[0])
+
+            # The match_request branch ran for request 2 and returned the socket
+            # of the connection request 1 already used.
+            self.assertTrue(second_sockets, "pool match_request branch returned no socket")
+            self.assertIn(first_sockets[0], second_sockets)
+
+            self.assertIsNone(stalled)
+            self.assertEqual([e for e in events if e.get("type") == "chunk"], [])
+            self.assertEqual(len([e for e in events if e.get("type") == "error"]), 1)
+            self.assertLess(elapsed, 0.5 + 1.5)
+        finally:
+            client.close()
+            httpd.shutdown()
+            httpd.server_close()
+        self.assertEqual(len(_watchdog_threads()), baseline)
+
 
 if __name__ == "__main__":
     unittest.main()
