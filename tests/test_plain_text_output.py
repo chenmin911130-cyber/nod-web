@@ -366,7 +366,9 @@ class ProcessTextStripsMarkdownTests(unittest.TestCase):
         events: list[dict] = []
         pipe = self._pipeline(events)
         raw = '{"summary": "hello **world**"}'
-        with mock.patch("server.app.chat_completions_with_ollama_fallback", return_value=self._chunks([raw])):
+        with mock.patch("server.app.chat_completions_with_ollama_fallback", return_value=self._chunks([raw])), mock.patch(
+            "server.app.ollama_configured", return_value=True
+        ):
             pipe.process_text("[NOD_NOTES:auto]\nWrite structured notes\nTalk", "notes")
         chunks = [e.get("text") or "" for e in events if e.get("type") == "chunk"]
         self.assertEqual(len(chunks), 1)

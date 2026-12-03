@@ -19,12 +19,14 @@ _NEEDLE = "gem" + "ini"  # no literal provider name in this file (guard test)
 
 
 class _FakeResponse:
-    def __init__(self, status_code=200, body=None, lines=None, json_raises=False):
+    def __init__(self, status_code=200, body=None, lines=None, json_raises=False, extensions=None):
         self.status_code = status_code
         self._body = body
         self._lines = list(lines or [])
         self._json_raises = json_raises
-        self.request = mock.Mock()
+        self.request = (
+            SimpleNamespace(extensions=extensions) if extensions is not None else mock.Mock()
+        )
         self.text = json.dumps(body) if body is not None else ""
         self.closed = False
 
@@ -368,6 +370,21 @@ class StreamTests(unittest.TestCase):
 
     def test_translate_first_token_budget_is_five_seconds(self):
         self.assertEqual(ollama_llm.OLLAMA_STREAM_TRANSLATE_READ_S, 5.0)
+
+    def test_inter_chunk_read_budget_is_fifteen_seconds(self):
+        self.assertEqual(ollama_llm.OLLAMA_STREAM_INTER_CHUNK_READ_S, 15.0)
+
+    def test_fallback_none_reraises_instead_of_starting_second_provider(self):
+        response = _FakeResponse(429, {"error": "rate"})
+        client = _FakeClient(send=lambda request: response)
+        with mock.patch("server.ollama_llm.httpx.Client", return_value=client):
+            stream = ollama_llm.chat_completions_with_ollama_fallback(
+                kwargs={**BASE_KW, "stream": True},
+                ollama_timeout=6.0,
+                fallback=None,
+            )
+            with self.assertRaises(httpx.HTTPStatusError):
+                next(stream)
 
 
 class AppRoutingTests(unittest.TestCase):

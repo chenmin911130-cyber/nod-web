@@ -8,6 +8,8 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
+import httpx
+
 from server.app import Pipeline
 from server.notes_json import NOTES_LIST_KEYS, normalize_notes, repair_json_text
 
@@ -125,13 +127,25 @@ def _pipeline(events: list[dict]) -> Pipeline:
 def _run_notes(pipe: Pipeline, chunks_per_attempt: list[list], deepseek_chunks: list | None = None):
     calls = []
 
-    def fake_ollama(*, kwargs, ollama_timeout, fallback):
-        calls.append(kwargs)
+    def fake_ollama(*, kwargs, ollama_timeout, fallback, total_budget_s=None):
+        calls.append(
+            {
+                **kwargs,
+                "_ollama_timeout": ollama_timeout,
+                "_fallback": fallback,
+                "_total_budget_s": total_budget_s,
+            }
+        )
         index = len(calls) - 1
-        return iter(chunks_per_attempt[index])
+        item = chunks_per_attempt[index]
+        if isinstance(item, BaseException):
+            raise item
+        return iter(item)
 
     pipe.client.chat.completions.create.return_value = iter(deepseek_chunks or [])
-    with mock.patch("server.app.chat_completions_with_ollama_fallback", side_effect=fake_ollama):
+    with mock.patch(
+        "server.app.chat_completions_with_ollama_fallback", side_effect=fake_ollama
+    ), mock.patch("server.app.ollama_configured", return_value=True):
         pipe.process_text("[NOD_NOTES:auto]\nWrite structured notes\nTalk", "notes")
     return calls
 
@@ -213,6 +227,23 @@ class NotesPipelineTests(unittest.TestCase):
             )
         self.assertTrue(record.called)
         self.assertEqual(record.call_args.args[5], (4, 6))
+
+    def test_transport_failure_on_first_ollama_attempt_goes_straight_to_deepseek(self):
+        for exc in (httpx.ReadTimeout("timed out"), httpx.ConnectError("refused")):
+            with self.subTest(type(exc).__name__):
+                events: list[dict] = []
+                pipe = _pipeline(events)
+                calls = _run_notes(
+                    pipe,
+                    [exc],
+                    deepseek_chunks=[_chunk('{"summary":"deepseek","takeaways":[]}')],
+                )
+                self.assertEqual(len(calls), 1)
+                pipe.client.chat.completions.create.assert_called_once()
+                chunks = [e for e in events if e.get("type") == "chunk"]
+                self.assertEqual(len(chunks), 1)
+                self.assertEqual(json.loads(chunks[0]["text"])["summary"], "deepseek")
+                self.assertTrue(any(e.get("type") == "done" and e.get("ok") is True for e in events))
 
     def test_notes_calls_use_json_object_and_other_modes_do_not(self):
         events: list[dict] = []
