@@ -504,7 +504,7 @@ class TextTranslator:
             kwargs: dict[str, Any] = dict(
                 model=model,
                 messages=messages,
-                max_tokens=800,
+                max_tokens=1600,
                 stream=True,
                 stream_options={"include_usage": True},
             )
@@ -515,6 +515,7 @@ class TextTranslator:
             client = pipeline.client
             stream = None
             stream_usage: tuple[int, int] | None = None
+            truncated = False
             sanitizer = PlainTextSanitizer()
             try:
                 stream = app_mod.chat_completions_with_ollama_fallback(
@@ -541,7 +542,10 @@ class TextTranslator:
                         if job.cancel_event.is_set():
                             return
                         continue
-                    delta = ch.choices[0].delta
+                    choice = ch.choices[0]
+                    if getattr(choice, "finish_reason", None) == "length":
+                        truncated = True
+                    delta = choice.delta
                     piece = getattr(delta, "content", None) or ""
                     if piece:
                         visible = sanitizer.feed(piece)
@@ -589,7 +593,7 @@ class TextTranslator:
                 if self._current is job:
                     self._current = None
                 empty_answer = not answer.strip()
-                if not empty_answer:
+                if not empty_answer and not truncated:
                     self._cache_put_locked(job.key, answer)
 
             if empty_answer:
@@ -645,13 +649,16 @@ class TextTranslator:
                 "ok",
                 ms,
             )
-            self._emit({
+            done_ev: dict[str, Any] = {
                 "type": "translate_text_done",
                 "id": final_id,
                 "ok": True,
                 "text": answer,
                 "cached": False,
-            })
+            }
+            if truncated:
+                done_ev["truncated"] = True
+            self._emit(done_ev)
         except Exception as exc:
             if job.cancel_event.is_set():
                 return

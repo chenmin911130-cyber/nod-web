@@ -25,16 +25,22 @@ def _wait_until(pred, timeout: float = 3.0, step: float = 0.01) -> None:
     raise AssertionError(f"condition not met within {timeout}s")
 
 
-def _chunk(content: str | None = None, *, usage: tuple[int, int] | None = None, reasoning: str | None = None):
+def _chunk(
+    content: str | None = None,
+    *,
+    usage: tuple[int, int] | None = None,
+    reasoning: str | None = None,
+    finish_reason: str | None = None,
+):
     u = None
     if usage is not None:
         u = SimpleNamespace(prompt_tokens=usage[0], completion_tokens=usage[1])
     choices = []
-    if content is not None or reasoning is not None:
+    if content is not None or reasoning is not None or finish_reason is not None:
         choices = [
             SimpleNamespace(
                 delta=SimpleNamespace(content=content, reasoning_content=reasoning),
-                finish_reason=None,
+                finish_reason=finish_reason,
             )
         ]
     return SimpleNamespace(choices=choices, usage=u)
@@ -215,7 +221,7 @@ def test_a1_valid_stream_chunks_sanitized_and_prompt_shape(caplog):
     assert kw["model"] == "deepseek-v4-flash"
     assert kw["stream"] is True
     assert kw["stream_options"] == {"include_usage": True}
-    assert kw["max_tokens"] == 800
+    assert kw["max_tokens"] == 1600
     assert kw["temperature"] == 0.5
     assert kw["extra_body"] == {"thinking": {"type": "disabled"}}
     sys_msg = kw["messages"][0]["content"]
@@ -921,3 +927,209 @@ def test_log_written_before_terminal_done_all_paths(caplog, meter_db):
             sess.dispatch({"type": "translate_text", "id": "lo-empty", "text": "Empty please", "from": "en", "to": "zh"})
             _wait_done_and_log("lo-empty")
             assert any("text_translate id=lo-empty " in m and "outcome=failed " in m for m in logs_at_done["lo-empty"])
+
+
+# --- A15: finish_reason="length" -> truncated done, billed once, not cached -
+
+
+def test_a15_deepseek_finish_reason_length_truncated_done(meter_db):
+    _engine, db_sess = meter_db
+    with mock.patch("server.meter.db_session", db_sess):
+        _add_user(db_sess, "u-trunc", consent=True)
+        streams: list[_FakeStream] = []
+
+        def _create(**kw):
+            if not streams:
+                # finish_reason arrives on the last content-bearing choice.
+                s = _FakeStream([
+                    _chunk("半句"),
+                    _chunk("译完", finish_reason="length", usage=(30, 40)),
+                ])
+            else:
+                # Second identical request must start a fresh upstream stream.
+                s = _FakeStream([_chunk("完整译"), _chunk(None, usage=(30, 10))])
+            streams.append(s)
+            return s
+
+        sess, events, calls = _make_session(user_id="u-trunc", consent_ok=True, create_fn=_create)
+        with mock.patch("server.meter.consume_llm", wraps=consume_llm) as spy_consume:
+            sess.dispatch({"type": "translate_text", "id": "tr-1", "text": "Truncate me", "from": "en", "to": "zh"})
+            _wait_until(lambda: any(e.get("id") == "tr-1" and e.get("type") == "translate_text_done" for e in events))
+            spy_consume.assert_called_once_with("u-trunc", None, 30, 40)
+
+        tr1_done = next(e for e in events if e.get("id") == "tr-1" and e.get("type") == "translate_text_done")
+        assert tr1_done == {
+            "type": "translate_text_done",
+            "id": "tr-1",
+            "ok": True,
+            "text": "半句译完",
+            "cached": False,
+            "truncated": True,
+        }
+        assert "".join(e["text"] for e in events if e.get("type") == "translate_text_chunk" and e.get("id") == "tr-1") == "半句译完"
+        quota_events = [e for e in events if e.get("type") == "quota"]
+        assert len(quota_events) == 1
+        assert quota_events[0]["ok"] is True
+        with db_sess() as db:
+            assert db.query(UsageDay).filter(UsageDay.user_id == "u-trunc").one().request_count == 1
+
+        # A truncated answer is NOT cached: the identical retry goes upstream again
+        # instead of serving a truncated cache hit as a clean ok:true.
+        events.clear()
+        sess.dispatch({"type": "translate_text", "id": "tr-2", "text": "Truncate me", "from": "en", "to": "zh"})
+        _wait_until(lambda: any(e.get("id") == "tr-2" and e.get("type") == "translate_text_done" for e in events))
+        assert len(calls) == 2
+        tr2_done = next(e for e in events if e.get("id") == "tr-2" and e.get("type") == "translate_text_done")
+        assert tr2_done == {"type": "translate_text_done", "id": "tr-2", "ok": True, "text": "完整译", "cached": False}
+
+        # finish_reason may also arrive on a choice carrying no new content.
+        sess2, events2, _calls2 = _make_session(
+            user_id=None,
+            create_fn=lambda **kw: _FakeStream([_chunk("部分"), _chunk(None, finish_reason="length")]),
+        )
+        sess2.dispatch({"type": "translate_text", "id": "tr-3", "text": "Partial", "from": "en", "to": "zh"})
+        _wait_until(lambda: any(e.get("id") == "tr-3" and e.get("type") == "translate_text_done" for e in events2))
+        assert next(e for e in events2 if e.get("id") == "tr-3" and e.get("type") == "translate_text_done") == {
+            "type": "translate_text_done",
+            "id": "tr-3",
+            "ok": True,
+            "text": "部分",
+            "cached": False,
+            "truncated": True,
+        }
+
+
+def test_a15_ollama_finish_reason_length_truncated_done(meter_db, monkeypatch):
+    monkeypatch.setenv("OLLAMA_API_KEY", "test-ollama-key")
+    sse_lines = [
+        'data: {"choices":[{"delta":{"content":"半句"}}]}',
+        'data: {"choices":[{"delta":{"content":""},"finish_reason":"length"}],'
+        '"usage":{"prompt_tokens":30,"completion_tokens":40}}',
+        "data: [DONE]",
+    ]
+    sent = {"count": 0}
+
+    class _OllamaResponse:
+        status_code = 200
+
+        def __init__(self):
+            self.request = SimpleNamespace()
+            self.closed = False
+
+        def iter_lines(self):
+            return iter(sse_lines)
+
+        def close(self):
+            self.closed = True
+
+    class _OllamaClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def build_request(self, *args, **kwargs):
+            return SimpleNamespace()
+
+        def send(self, *args, **kwargs):
+            sent["count"] += 1
+            return _OllamaResponse()
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr("server.ollama_llm.httpx.Client", _OllamaClient)
+
+    _engine, db_sess = meter_db
+    with mock.patch("server.meter.db_session", db_sess):
+        _add_user(db_sess, "u-trunc-o", consent=True)
+        sess, events, calls = _make_session(user_id="u-trunc-o", consent_ok=True)
+        with mock.patch("server.meter.consume_llm", wraps=consume_llm) as spy_consume:
+            sess.dispatch({"type": "translate_text", "id": "ort-1", "text": "Truncate me too", "from": "en", "to": "zh"})
+            _wait_until(lambda: any(e.get("id") == "ort-1" and e.get("type") == "translate_text_done" for e in events))
+            spy_consume.assert_called_once_with("u-trunc-o", None, 30, 40)
+
+        assert sent["count"] == 1
+        assert calls == []  # stream really came from Ollama, not the DeepSeek leg
+        done = next(e for e in events if e.get("id") == "ort-1" and e.get("type") == "translate_text_done")
+        assert done == {
+            "type": "translate_text_done",
+            "id": "ort-1",
+            "ok": True,
+            "text": "半句",
+            "cached": False,
+            "truncated": True,
+        }
+        quota_events = [e for e in events if e.get("type") == "quota"]
+        assert len(quota_events) == 1
+        assert quota_events[0]["ok"] is True
+        with db_sess() as db:
+            assert db.query(UsageDay).filter(UsageDay.user_id == "u-trunc-o").one().request_count == 1
+
+
+def test_a15_finish_reason_stop_stays_clean_done():
+    for finish_reason in ("stop", None):
+        req_id = f"clean-{finish_reason}"
+
+        def _create(fr=finish_reason, **kw):
+            return _FakeStream([_chunk("好"), _chunk(None, usage=(5, 3), finish_reason=fr)])
+
+        sess, events, _calls = _make_session(user_id=None, create_fn=_create)
+        sess.dispatch({"type": "translate_text", "id": req_id, "text": f"Hello {finish_reason}", "from": "en", "to": "zh"})
+        _wait_until(lambda i=req_id: any(e.get("id") == i and e.get("type") == "translate_text_done" for e in events))
+        done = next(e for e in events if e.get("id") == req_id and e.get("type") == "translate_text_done")
+        assert done == {"type": "translate_text_done", "id": req_id, "ok": True, "text": "好", "cached": False}
+        assert "truncated" not in done
+
+
+# --- A16: _emit_chunk cancel / done_sent / finished guard -------------------
+
+
+def test_a16_emit_chunk_guard_blocks_cancelled_done_finished():
+    sess, events, _calls = _make_session(user_id=None)
+    tr = sess._text_translator()
+
+    def _job(req_id: str, text: str) -> text_translate._Job:
+        return text_translate._Job(
+            req_id=req_id,
+            text=text,
+            from_lang="en",
+            to_lang="zh",
+            key=(text, "en", "zh"),
+        )
+
+    # Positive control: the guard is not simply "always False".
+    live = _job("gc-live", "live")
+    assert tr._emit_chunk(live, "先到") is True
+    assert live.accumulated == "先到"
+    assert events == [{"type": "translate_text_chunk", "id": "gc-live", "text": "先到"}]
+
+    # 1. cancel_event set (a cancel landing in the sanitizer.feed -> emit window).
+    cancelled = _job("gc-cancel", "cancelled")
+    cancelled.cancel_event.set()
+    assert tr._emit_chunk(cancelled, "后到") is False
+    assert cancelled.accumulated == ""
+    assert not any(e.get("id") == "gc-cancel" for e in events)
+
+    # 2. done_sent after a real terminal done frame: no chunk may follow it.
+    done_job = _job("gc-done", "done")
+    tr._fail_job(done_job, "cancelled")
+    assert done_job.done_sent is True and done_job.finished is True
+    assert events[-1] == {"type": "translate_text_done", "id": "gc-done", "ok": False, "reason": "cancelled"}
+    assert tr._emit_chunk(done_job, "后到") is False
+    assert done_job.accumulated == ""
+    assert [e for e in events if e.get("id") == "gc-done"] == [
+        {"type": "translate_text_done", "id": "gc-done", "ok": False, "reason": "cancelled"}
+    ]
+
+    # 3. done_sent alone blocks too (separate disjunct from the flags above).
+    done_sent_only = _job("gc-done-sent", "done-sent")
+    done_sent_only.done_sent = True
+    assert tr._emit_chunk(done_sent_only, "后到") is False
+    assert done_sent_only.accumulated == ""
+    assert not any(e.get("id") == "gc-done-sent" for e in events)
+
+    # 4. finished alone blocks too.
+    finished = _job("gc-finished", "finished")
+    finished.finished = True
+    assert tr._emit_chunk(finished, "后到") is False
+    assert finished.accumulated == ""
+    assert not any(e.get("id") == "gc-finished" for e in events)
