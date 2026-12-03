@@ -83,11 +83,44 @@ eq(
   'offline resume hint zh',
 )
 eq(IPHONE_COPY.saveCancel, 'Cancel', 'non-native collect cancel')
-eq(IPHONE_COPY.keepRecording, 'Keep recording', 'Save can keep the WAV')
+eq(IPHONE_COPY.keepRecording, 'Continue session', 'iPhone Save sheet continues the session')
 eq(
-  IPHONE_COPY.keepRecordingHelp.includes('30 days'),
+  IPHONE_COPY.keepRecordingHelp,
+  'This continues the session. It isn’t saved until you tap Save.',
+  'Continue session says nothing is saved until Save',
+)
+eq(iphoneCopyFor('zh').keepRecording, '继续会话', 'iPhone Save sheet continues the session zh')
+eq(
+  iphoneCopyFor('zh').keepRecordingHelp,
+  '继续这场会话，先不保存。点「保存」后才会进入「历史」。',
+  'Continue session zh says nothing is saved until Save',
+)
+eq(
+  IPHONE_COPY.keepRecording.includes('Keep recording'),
+  false,
+  'Continue session is not the old checkbox label',
+)
+eq(
+  iphoneCopyFor('zh').keepRecording.includes('保留录音'),
+  false,
+  'Continue session zh is not the old checkbox label',
+)
+eq(IPHONE_COPY.saveAudioLabel, 'Save audio', 'web checkbox has its own WAV label')
+eq(
+  IPHONE_COPY.saveAudioLabel.includes('Continue session'),
+  false,
+  'web WAV checkbox must not be labelled Continue session',
+)
+eq(
+  IPHONE_COPY.saveAudioHelp.includes('30 days'),
   true,
-  'Keep recording must say audio stays 30 days',
+  'web WAV checkbox still says audio stays 30 days',
+)
+eq(iphoneCopyFor('zh').saveAudioLabel, '保存音频', 'web checkbox WAV label zh')
+eq(
+  iphoneCopyFor('zh').saveAudioLabel.includes('继续会话'),
+  false,
+  'web WAV checkbox zh must not be labelled Continue session',
 )
 eq(listenDetectChip('auto'), 'Auto', 'speech chip is Auto')
 eq(listenChipLabel('auto'), 'Auto', 'auto chip is just Auto')

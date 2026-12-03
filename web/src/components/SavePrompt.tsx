@@ -35,8 +35,8 @@ export default function SavePrompt({
           <label className="save-prompt-opt">
             <input type="checkbox" checked={audio} onChange={(e) => setAudio(e.target.checked)} />
             <span>
-              <b>{IPHONE_COPY.keepRecording}</b>
-              {IPHONE_COPY.keepRecordingHelp}
+              <b>{IPHONE_COPY.saveAudioLabel}</b>
+              {IPHONE_COPY.saveAudioHelp}
             </span>
           </label>
         )}
