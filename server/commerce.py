@@ -12,11 +12,13 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
+from server import apple_siwa
 from server.db import AuditLog, Feedback, Order, ResetToken, StripeEvent, UsageSession, User, db_session, utcnow
 from server.mailer import send_otp_email, send_otp_no_account_email, send_reset_email
 from server.otp import OTP_OK, consume_otp, persist_otp, reusable_otp_code, new_otp_code
 from server.ratelimit import client_ip
 from server.meter import delete_history_session, delete_user_data, list_history, list_pending_history, plan_of, session_file_key, session_file_url, usage_snapshot
+from server.secret_box import decrypt_token, encrypt_token
 from server.security import (
     NATIVE_RETURN_COOKIE,
     NATIVE_RETURN_PATH,
@@ -120,6 +122,7 @@ class AppleIn(BaseModel):
     identity_token: str = ""
     nonce: str = ""
     name: str = ""
+    authorization_code: str = ""
 
 
 class FeedbackIn(BaseModel):
@@ -476,6 +479,26 @@ def clerk_login(
     return {"ok": True, "token": nod_token, "user": _public_user(user)}
 
 
+def _store_apple_refresh_token(user_id: str, apple_sub: str, code: str) -> None:
+    """Best-effort. NEVER raises. Sign-in must not depend on it."""
+    try:
+        if not (code or "").strip() or not apple_siwa.siwa_configured():
+            return
+        res = apple_siwa.exchange_authorization_code(code, log_ctx=f"user={user_id}")
+        if res is None:
+            return
+        if res.id_token_sub and res.id_token_sub != apple_sub:
+            log.warning("apple token exchange sub mismatch user=%s", user_id)
+            return
+        encrypted = encrypt_token(res.refresh_token)
+        with db_session() as db:
+            row = db.get(User, user_id)
+            if row is not None:
+                row.apple_refresh_token = encrypted
+    except Exception as exc:
+        log.warning("apple token store failed user=%s err=%s", user_id, type(exc).__name__)
+
+
 @router.post("/api/auth/apple")
 def apple_login(
     body: AppleIn,
@@ -542,6 +565,7 @@ def apple_login(
                 user.name = name
         db.flush()
         db.expunge(user)
+    _store_apple_refresh_token(user.id, apple_sub, body.authorization_code)
     nod_token = _set_session(response, request, user)
     log.info("apple login user=%s sub=%s", user.id, apple_sub)
     return {"ok": True, "token": nod_token, "user": _public_user(user)}
@@ -727,8 +751,39 @@ def download_session_file(
     return RedirectResponse(url, status_code=302)
 
 
+def _revoke_apple_for_user(user_id: str) -> None:
+    """Best-effort. NEVER raises. Deletion must succeed even if this fails."""
+    try:
+        with db_session() as db:
+            row = db.get(User, user_id)
+            if row is None:
+                return
+            apple_sub = (row.apple_sub or "").strip()
+            blob = (row.apple_refresh_token or "").strip()
+        if not apple_sub:
+            return
+        if not blob:
+            log.info("apple_revoke_skipped user=%s reason=no_token", user_id)
+            return
+        if not apple_siwa.siwa_configured():
+            log.info("apple_revoke_skipped user=%s reason=not_configured", user_id)
+            return
+        plain = decrypt_token(blob)
+        if plain is None:
+            log.warning("apple_revoke_failed user=%s reason=decrypt", user_id)
+            return
+        outcome = apple_siwa.revoke_refresh_token(plain, log_ctx=f"user={user_id}")
+        if outcome == "failed":
+            log.warning("apple_revoke_failed user=%s outcome=%s", user_id, outcome)
+        else:
+            log.info("apple_revoke user=%s outcome=%s", user_id, outcome)
+    except Exception as exc:
+        log.warning("apple_revoke_failed user=%s err=%s", user_id, type(exc).__name__)
+
+
 @router.delete("/api/account")
 def delete_account(user: User = Depends(current_user), response: Response = None):
+    _revoke_apple_for_user(user.id)
     delete_user_data(user.id)
     if response is not None:
         response.delete_cookie(key="nod_session", path="/")

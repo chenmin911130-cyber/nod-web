@@ -766,6 +766,7 @@ def delete_user_data(user_id: str) -> None:
             user.stripe_customer_id = ""
             user.stripe_subscription_id = ""
             user.recording_consent_at = None
+            user.apple_refresh_token = ""
 
 
 def hash_placeholder() -> str:
