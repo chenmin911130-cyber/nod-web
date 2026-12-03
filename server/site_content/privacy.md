@@ -25,7 +25,7 @@ These providers handle data under their own terms; we send them only what is nee
 
 **Where your data is stored and how long.** When you are signed in, text of a session (transcript lines, translations, your questions, AI answers) is written to our servers while the session runs. Notes and attached files you save are stored there too. On-device transcription sends text lines (not a transcript file) to our servers; with cloud transcription audio is also sent. After you sign in, your notes and saved sessions are stored on our servers for History.
 
-Audio: for sessions with cloud transcription, if you are signed in and have agreed to recording, audio is also stored on our servers during the session. If you save the session, the audio is kept with it; if you tap Don't save, it is deleted; sessions you never decide on are discarded automatically after about 24 hours.
+Audio: for sessions with cloud transcription, if you are signed in and have agreed to recording, audio is also stored on our servers during the session. If you save the session, the audio is kept with it; if you tap Don't save, it is deleted; sessions you never decide on are discarded automatically once they are about 24 hours old; the cleanup runs when you next open History.
 
 Retention: saved sessions (text, notes and audio) are kept for 30 days from the session start, then deleted automatically; the cleanup runs when you next open History. You can delete a saved session yourself at any time in History.
 
@@ -55,7 +55,7 @@ Nodpilot 帮你在会议、课堂或现场问答中跟上内容，并保存笔�
 
 **文字与翻译。** 翻译默认在本机完成，使用系统的翻译语言包。如果语言包缺失，或设备与系统无法翻译某种语言，翻译会以同样的方式回退到云端。摘要和问答在云端生成：场次的文字会发送到我们的服务器，由语言模型生成摘要并回答现场问答的问题。
 
-**笔记与历史。** 你写的笔记和保存的场次会出现在「历史」中，方便之后回看。界面语言等非机密设置只保存在设备上，仅影响你看到的显示。
+**笔记与历史。** 你写的笔记和保存的场次会出现在「历史」中，方便之后回看。如果你已登录，账户与场次信息用于支持这项功能。界面语言等非机密设置只保存在设备上，仅影响你看到的显示。
 
 **我们使用的第三方服务。** 这些服务商代表我们处理数据，用于运行应用；没有任何一家用于广告。
 
@@ -70,7 +70,7 @@ Nodpilot 帮你在会议、课堂或现场问答中跟上内容，并保存笔�
 
 **数据存放位置与保存期限。** 登录后，场次的文字（转写行、翻译、你的问题、AI 回答）会在场次进行期间写入我们的服务器。你保存的笔记和附加文件也存放在那里。本机转写只把文字行（不是转写文件）发送到我们的服务器；使用云端转写时还会发送音频。登录后，你的笔记和保存的场次会保存在我们的服务器上，用于历史记录。
 
-音频：使用云端转写的场次，如果你已登录并同意录音，场次进行期间音频也会保存在我们的服务器上。如果你保存该场次，音频会随之一并保留；如果你点「不保存」，音频会被删除；一直未做选择的场次会在约 24 小时后自动丢弃。
+音频：使用云端转写的场次，如果你已登录并同意录音，场次进行期间音频也会保存在我们的服务器上。如果你保存该场次，音频会随之一并保留；如果你点「不保存」，音频会被删除；一直未做选择的场次在超过约 24 小时后会被自动丢弃；清理会在你下次打开「历史」时执行。
 
 保存期限：保存的场次（文字、笔记和音频）自场次开始起保留 30 天，之后自动删除；清理会在你下次打开「历史」时执行。你也可以随时在「历史」中自行删除某个保存的场次。
 
