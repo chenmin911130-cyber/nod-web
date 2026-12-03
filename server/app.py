@@ -118,6 +118,14 @@ from server.stt_audio import (
     uplink_config_from_env,
 )
 from server.stt_latency import ListenSummary
+from server.client_stt import (
+    CLIENT_STT_UNAVAILABLE_MSG,
+    ClientSttError,
+    ClientSttListener,
+    ClientSttState,
+    parse_client_stt,
+    parse_start_options,
+)
 from server.listen_gap import GapTracker
 from server.logging_setup import backup_now, setup_logging
 from server.settings import (
@@ -3424,6 +3432,7 @@ class Session:
         self.usage_session_id: str | None = None
         self._pcm_unmetered = 0
         self._listener: CloudListener | None = None
+        self._client_stt: ClientSttState | None = None
         self._handoff_listener: CloudListener | None = None
         self._handoff_blocked = False
         self._handoff_collected = False
@@ -3947,7 +3956,7 @@ class Session:
             return
         notice = getattr(self, "_offline_notice", None)
         offline_retained = isinstance(notice, dict) and notice
-        if self.user_id and not offline_retained:
+        if self.user_id and not offline_retained and getattr(self, "_client_stt", None) is None:
             self._pcm_unmetered += len(pcm)
             if self._pcm_unmetered >= 16000:
                 seconds = self._pcm_unmetered / float(SR * 2)
@@ -4130,7 +4139,14 @@ class Session:
         elif mtype == "toggle_listen":
             self.toggle_listen()
         elif mtype == "start_listen":
-            self.start_listen(mic=msg.get("mic"))
+            self.start_listen(
+                mic=msg.get("mic"),
+                stt=msg.get("stt"),
+                stt_sid=msg.get("stt_sid"),
+                stt_locale=msg.get("stt_locale"),
+            )
+        elif mtype == "client_stt":
+            self.client_stt_ingest(msg)
         elif mtype == "pcm_end":
             self.pcm_end(msg.get("id"), msg.get("byte_offset"), msg.get("capture_id") or msg.get("captureId"))
         elif mtype == "stop_listen":
@@ -4601,6 +4617,7 @@ class Session:
         self._paused = False
         self._listen_wanted = False
         self._listen_ended = True  # stolen -> decisively over (issue #165 P2-8)
+        self._client_stt = None
         self._pending_q.clear()
         self._cancel_stt_restart_timer()
         self._abandon_handoff()
@@ -4779,6 +4796,10 @@ class Session:
                 originals = {}
                 self._watch_copy_original = originals
             originals[ev["id"]] = piece
+            if base_meta.get("client_stt") and base_meta.get("stt_turn") is not None:
+                cst = getattr(self, "_client_stt", None)
+                if cst is not None:
+                    cst.set_translate_qid(base_meta["stt_turn"], ev["id"])
             piece_meta = {**base_meta, "piece": ev["id"]}
             if translate_should_passthrough(piece, (self.cfg.get("ui") or {}).get("translate_to") or "zh", piece_heard):
                 ev["translation"] = piece
@@ -6390,7 +6411,13 @@ class Session:
             self._pcm_rx_reanchor = True
             self.emit({"type": "status", "text": "Microphone unmuted"})
 
-    def start_listen(self, mic: Any = None) -> None:
+    def start_listen(
+        self,
+        mic: Any = None,
+        stt: Any = None,
+        stt_sid: Any = None,
+        stt_locale: Any = None,
+    ) -> None:
         raw = str(mic or "").strip().lower()
         self._listen_mic = "watch" if raw == "watch" else "phone"
         if self._manual:
@@ -6401,10 +6428,81 @@ class Session:
         with self._listen_lock():
             if self._listener or getattr(self, "_listen_starting", False):
                 return
+        try:
+            start_opts = parse_start_options(stt, stt_sid, stt_locale)
+        except ClientSttError as exc:
+            logging.getLogger("nod").debug("client_stt start rejected reason=%s", exc.reason)
+            self._listen_wanted = False
+            self._client_stt = None
+            self.emit({"type": "error", "text": CLIENT_STT_UNAVAILABLE_MSG})
+            return
         if not self._ensure_consent() or not self._ensure_usage():
             self._listen_wanted = False
+            self._client_stt = None
             return
+        self._client_stt = (
+            ClientSttState(start_opts.sid, start_opts.locale) if start_opts is not None else None
+        )
         self._start_listening()
+
+    def client_stt_ingest(self, msg: Any) -> None:
+        log = logging.getLogger("nod")
+        if getattr(self, "_closed", False):
+            log.debug("client_stt drop reason=closed")
+            return
+        state = getattr(self, "_client_stt", None)
+        if state is None:
+            log.debug("client_stt drop reason=not_client_mode")
+            return
+        if not getattr(self, "_listen_wanted", False):
+            log.debug("client_stt drop reason=not_listening")
+            return
+        try:
+            parsed = parse_client_stt(msg)
+        except ClientSttError as exc:
+            log.debug("client_stt drop reason=%s", exc.reason)
+            return
+        except Exception:
+            log.debug("client_stt drop reason=parse_error")
+            return
+        decision = state.decide(parsed)
+        if decision.action == "drop":
+            log.debug("client_stt drop reason=%s kind=%s", decision.reason, parsed.kind)
+            return
+        self._last_pcm_at = time.time()
+        if decision.action == "hb":
+            return
+        if decision.action == "removed":
+            log.info("client_stt_line_removed sid=%s id=%s rev=%s", state.sid, parsed.id, parsed.rev)
+            return
+        if decision.action == "ignore":
+            log.debug("client_stt ignore reason=%s id=%s rev=%s", decision.reason, parsed.id, parsed.rev)
+            return
+        if decision.action == "partial_clear":
+            self.emit({"type": "partial", "text": ""})
+            return
+        if decision.action == "partial":
+            self._on_partial(parsed.text, state.lang or None)
+            return
+        if decision.action in ("new", "revise"):
+            assert parsed.id is not None
+            meta: dict[str, Any] = {
+                "client_stt": True,
+                "stt_turn": parsed.id,
+                "turn_order": parsed.id + 1,
+                "listener_id": state.listener_id,
+                "first_word_ms": parsed.start_ms,
+                "last_word_ms": parsed.end_ms,
+                "n_words": max(
+                    1,
+                    len(parsed.text.split()) if " " in parsed.text else len(parsed.text) // 2,
+                ),
+                "listen_gen": getattr(self, "_listen_gen", 0),
+                "src": "client_stt",
+            }
+            if decision.action == "revise":
+                meta["revision"] = True
+            self._on_final(parsed.text, state.lang or None, None, meta)
 
     def stop_listen(self, flush_id: Any = None) -> None:
         raw = str(flush_id or "").strip()
@@ -7247,10 +7345,13 @@ class Session:
             self._release_listen_start()
 
     def _open_listener(self, resume: bool = False) -> None:
-        key = self.pipeline.assemblyai_key()
-        if not key:
-            self.emit({"type": "error", "text": "Missing AssemblyAI key — add it to start cloud listening"})
-            return
+        client_stt = getattr(self, "_client_stt", None)
+        key = ""
+        if client_stt is None:
+            key = self.pipeline.assemblyai_key()
+            if not key:
+                self.emit({"type": "error", "text": "Missing AssemblyAI key — add it to start cloud listening"})
+                return
         if not resume:
             self._listen_gen = getattr(self, "_listen_gen", 0) + 1
             # A genuinely new listen session starts a new turn context (#191):
@@ -7286,22 +7387,28 @@ class Session:
         listen_gen = getattr(self, "_listen_gen", 0)
         stream_gen = self._stt_stream_gen
         stt_stream_id = f"{stream_gen}-{_STT_RUN_ID}"
-        listener = CloudListener(
-            api_key=key,
-            cfg=self._stt_cfg(),
-            stream_id=stt_stream_id,
-            on_final=lambda *a, g=listen_gen, sg=stream_gen: (
-                self._on_final(*a)
-                if g == getattr(self, "_listen_gen", 0) and sg == getattr(self, "_stt_stream_gen", 0)
-                else None
-            ),
-            on_partial=self._on_partial,
-            on_error=lambda e: self.emit({"type": "error", "text": f"Transcription failed:{e}"}),
-            on_drop=lambda r, sg=stream_gen: (
-                self._on_stt_drop(r) if sg == getattr(self, "_stt_stream_gen", 0) else None
-            ),
-            on_sent=lambda n, sg=stream_gen: self._on_stt_sent(n, sg),
-        )
+        if client_stt is not None:
+            listener: Any = ClientSttListener(
+                stream_id=stt_stream_id,
+                pcm_accepted=PCM_ACCEPTED,
+            )
+        else:
+            listener = CloudListener(
+                api_key=key,
+                cfg=self._stt_cfg(),
+                stream_id=stt_stream_id,
+                on_final=lambda *a, g=listen_gen, sg=stream_gen: (
+                    self._on_final(*a)
+                    if g == getattr(self, "_listen_gen", 0) and sg == getattr(self, "_stt_stream_gen", 0)
+                    else None
+                ),
+                on_partial=self._on_partial,
+                on_error=lambda e: self.emit({"type": "error", "text": f"Transcription failed:{e}"}),
+                on_drop=lambda r, sg=stream_gen: (
+                    self._on_stt_drop(r) if sg == getattr(self, "_stt_stream_gen", 0) else None
+                ),
+                on_sent=lambda n, sg=stream_gen: self._on_stt_sent(n, sg),
+            )
         pending = bytes(getattr(self, "_stt_pending_pcm", b"") or b"")
         if pending:
             seed = getattr(listener, "seed_unsent", None)
@@ -7459,6 +7566,7 @@ class Session:
         timeout = False
         self._listen_accum_sec = 0.0  # session over; reset the accumulated quota
         self._listen_ended = True  # definitive stop (issue #165 P2-8)
+        self._client_stt = None
         self._last_pcm_at = 0.0  # zero-PCM guard must not carry into the next session
         gap_tracker = getattr(self, "_gap_tracker", None)
         if gap_tracker is not None:
@@ -8035,6 +8143,22 @@ class Session:
             if self._apply_meeting_revision(cleaned, lang, speaker, meta):
                 return
         if self._workspace == "translate":
+            if meta.get("client_stt") and meta.get("revision"):
+                cst = getattr(self, "_client_stt", None)
+                line_id = meta.get("stt_turn")
+                qid = cst.translate_qid(line_id) if (cst is not None and line_id is not None) else None
+                if qid:
+                    originals = getattr(self, "_watch_copy_original", None)
+                    if originals is None:
+                        originals = {}
+                        self._watch_copy_original = originals
+                    originals[qid] = cleaned
+                logging.getLogger("nod").info(
+                    "client_stt_revise_translate_kept line_id=%s qid=%s",
+                    line_id,
+                    qid or "",
+                )
+                return
             self._record_stt_latency("translate", meta, hold_ms=None)
             locked = self._effective_stt_lang()
             raw = cleaned
