@@ -47,6 +47,16 @@ def _cookie_value(line: str) -> str:
     return line.split(";", 1)[0].split("=", 1)[1]
 
 
+def _cleared_cookie_value(line: str) -> str:
+    """Value of a cleared cookie as empty.
+
+    Starlette's ``delete_cookie`` emits ``nod_native_return=""``: the value is a quoted
+    empty string, which is still a cleared cookie (same as ``Max-Age=0``). Strip the
+    quotes so ``''`` and ``'""'`` both read as empty; a real JWT never quotes.
+    """
+    return _cookie_value(line).strip('"')
+
+
 def _seed_user() -> tuple[str, str, str]:
     uid = new_id()
     email = f"{uid}@test.local"
@@ -130,7 +140,10 @@ class NativeReturnCookieTests(unittest.TestCase):
 
         cleared = _cookie_line(_set_cookie_lines(hop), NATIVE_RETURN_COOKIE)
         low = cleared.lower()
-        self.assertEqual(_cookie_value(cleared), "")
+        self.assertEqual(_cleared_cookie_value(cleared), "")
+        # Cleared, not merely overwritten: the JWT must not survive in the hop's cookie.
+        self.assertNotEqual(_cleared_cookie_value(cleared), self.token)
+        self.assertNotIn(self.token, cleared)
         self.assertIn(f"path={NATIVE_RETURN_PATH}", low)
         self.assertIn("max-age=0", low)
 
