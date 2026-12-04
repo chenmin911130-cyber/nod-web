@@ -123,6 +123,62 @@ def _httpx_timeout(read_s: float, *, connect_s: float = OLLAMA_CONNECT_TIMEOUT_S
     return httpx.Timeout(read_s, connect=connect_s, read=read_s, write=read_s, pool=connect_s)
 
 
+_SHARED_CLIENT_LOCK = threading.Lock()
+_SHARED_OLLAMA_CLIENT: httpx.Client | None = None
+# Captured at import so unit tests that replace ``httpx.Client`` with a double are
+# never mistaken for a pooled client.
+_REAL_HTTPX_CLIENT = httpx.Client
+_SHARED_CLIENT_LIMITS = httpx.Limits(
+    max_connections=32, max_keepalive_connections=16, keepalive_expiry=30.0
+)
+
+
+def _shared_ollama_client() -> httpx.Client:
+    """Return the one pooled client used by every Ollama request (lazy, thread-safe)."""
+    global _SHARED_OLLAMA_CLIENT
+    if httpx.Client is not _REAL_HTTPX_CLIENT:
+        # Unit tests patched the constructor; hand out their double uncached.
+        return httpx.Client(limits=_SHARED_CLIENT_LIMITS)
+    client = _SHARED_OLLAMA_CLIENT
+    if client is not None and not client.is_closed:
+        return client
+    with _SHARED_CLIENT_LOCK:
+        client = _SHARED_OLLAMA_CLIENT
+        if client is not None and not client.is_closed:
+            return client
+        client = httpx.Client(limits=_SHARED_CLIENT_LIMITS)
+        if isinstance(client, _REAL_HTTPX_CLIENT):
+            _SHARED_OLLAMA_CLIENT = client
+        return client
+
+
+def _reset_shared_ollama_client_for_tests() -> None:
+    global _SHARED_OLLAMA_CLIENT
+    with _SHARED_CLIENT_LOCK:
+        client = _SHARED_OLLAMA_CLIENT
+        _SHARED_OLLAMA_CLIENT = None
+    if client is not None:
+        try:
+            client.close()
+        except Exception:
+            pass
+
+
+def _post_with_timeout(
+    client: httpx.Client,
+    url: str,
+    *,
+    headers: dict[str, str],
+    json: Any,
+    timeout: httpx.Timeout,
+) -> httpx.Response:
+    """POST with a per-request timeout so the shared client's default is never mutated."""
+    if isinstance(client, _REAL_HTTPX_CLIENT):
+        return client.post(url, headers=headers, json=json, timeout=timeout)
+    # Test doubles accept only url/headers/json.
+    return client.post(url, headers=headers, json=json)
+
+
 class WallClockWatchdog:
     """Fire ``on_fire`` once, ``seconds`` after start(), unless cancel()led."""
 
@@ -489,8 +545,14 @@ def _ollama_web_api_post(url: str, payload: dict[str, Any]) -> dict[str, Any]:
         "Content-Type": "application/json",
     }
     try:
-        with httpx.Client(timeout=_httpx_timeout(OLLAMA_WEB_TOOL_TIMEOUT_S)) as client:
-            res = client.post(url, headers=headers, json=payload)
+        client = _shared_ollama_client()
+        res = _post_with_timeout(
+            client,
+            url,
+            headers=headers,
+            json=payload,
+            timeout=_httpx_timeout(OLLAMA_WEB_TOOL_TIMEOUT_S),
+        )
         if res.status_code >= 400:
             return {"error": f"http_{res.status_code}", "detail": (res.text or "")[:500]}
         data = res.json()
@@ -532,11 +594,21 @@ def _ollama_post(payload: dict[str, Any], ollama_timeout: float) -> httpx.Respon
         "Authorization": f"Bearer {ollama_api_key()}",
         "Content-Type": "application/json",
     }
-    with httpx.Client(timeout=_httpx_timeout(ollama_timeout)) as client:
-        res = client.post(ollama_chat_url(), headers=headers, json=payload)
-    if res.status_code == 429:
-        raise httpx.HTTPStatusError("ollama rate limited", request=res.request, response=res)
+    client = _shared_ollama_client()
+    res = _post_with_timeout(
+        client,
+        ollama_chat_url(),
+        headers=headers,
+        json=payload,
+        timeout=_httpx_timeout(ollama_timeout),
+    )
     if res.status_code >= 400:
+        try:
+            res.close()
+        except Exception:
+            pass
+        if res.status_code == 429:
+            raise httpx.HTTPStatusError("ollama rate limited", request=res.request, response=res)
         raise httpx.HTTPStatusError(
             f"ollama http {res.status_code}", request=res.request, response=res
         )
@@ -645,11 +717,10 @@ def _ollama_open_sse_stream(
     # by the watchdog below; SSE keepalives do not reset it.
     budgets = [b for b in (OLLAMA_CONNECT_TIMEOUT_S, ollama_timeout, total_budget_s) if b is not None]
     connect_s = max(0.05, min(budgets))
-    client = httpx.Client(
-        timeout=_httpx_timeout(OLLAMA_STREAM_INTER_CHUNK_READ_S, connect_s=connect_s)
-    )
+    client = _shared_ollama_client()
     pool = getattr(getattr(client, "_transport", None), "_pool", None)
-    controller = HttpAbortController(pool=pool, fallback_client=client, label="ollama")
+    # No fallback client: aborting this request must never sweep the shared pool.
+    controller = HttpAbortController(pool=pool, fallback_client=None, label="ollama")
 
     first = WallClockWatchdog(ollama_timeout, controller.abort, label="ollama-first-token").start()
     total = (
@@ -667,8 +738,12 @@ def _ollama_open_sse_stream(
             return httpx.ReadTimeout("ollama first-token budget exceeded")
         return exc
 
+    request_timeout = _httpx_timeout(OLLAMA_STREAM_INTER_CHUNK_READ_S, connect_s=connect_s)
     try:
         req = client.build_request("POST", ollama_chat_url(), headers=headers, json=body)
+        ext = getattr(req, "extensions", None)
+        if isinstance(ext, dict):
+            ext["timeout"] = request_timeout.as_dict()
         controller.attach_request(req)
         res = client.send(req, stream=True)
         controller.register_response(res)
@@ -676,10 +751,6 @@ def _ollama_open_sse_stream(
         first.cancel()
         if total is not None:
             total.cancel()
-        try:
-            client.close()
-        except Exception:
-            pass
         mapped = _watchdog_exc(exc)
         if mapped is exc:
             raise
@@ -689,7 +760,6 @@ def _ollama_open_sse_stream(
         if total is not None:
             total.cancel()
         res.close()
-        client.close()
         raise httpx.HTTPStatusError(f"ollama http {res.status_code}", request=res.request, response=res)
     early_exc = _watchdog_exc(None)
     if early_exc is not None:
@@ -697,7 +767,6 @@ def _ollama_open_sse_stream(
         if total is not None:
             total.cancel()
         res.close()
-        client.close()
         raise early_exc
 
     def _iter() -> Iterator[Any]:
@@ -723,7 +792,6 @@ def _ollama_open_sse_stream(
             if total is not None:
                 total.cancel()
             res.close()
-            client.close()
 
     return client, res, _iter()
 
@@ -830,6 +898,7 @@ class _OllamaWebToolsStream:
         self._fallback_stream: Any = None
         self._hold_client: httpx.Client | None = None
         self._hold_response: httpx.Response | None = None
+        self._ollama_connect_ms: int | None = None
         self._tool_usage: tuple[int, int] | None = None
         self._usage_merged = False
         self._t0 = time.monotonic()
@@ -857,11 +926,13 @@ class _OllamaWebToolsStream:
                 if k not in ("messages", "stream", "ollama_web_tools")
             }
             stream_payload["messages"] = messages
+            t_send = time.monotonic()
             client, res, self._inner = _ollama_open_sse_stream(
                 stream_payload,
                 self._ollama_timeout,
                 total_budget_s=self._total_budget_s,
             )
+            self._ollama_connect_ms = int((time.monotonic() - t_send) * 1000)
             self._hold_client = client
             self._hold_response = res
         except Exception as exc:
@@ -882,10 +953,7 @@ class _OllamaWebToolsStream:
                 pass
             self._hold_response = None
         if self._hold_client is not None:
-            try:
-                self._hold_client.close()
-            except Exception:
-                pass
+            # The pooled client is shared by every Ollama request: never close it here.
             self._hold_client = None
 
     def _start_fallback(self, reason: str, exc: Exception | None = None) -> None:
@@ -968,7 +1036,12 @@ class _OllamaWebToolsStream:
             if _chunk_has_content_token(chunk):
                 if not self._saw_content and not self._using_fallback:
                     self._ttft_ms = int((time.monotonic() - self._t0) * 1000)
-                    _log.info("ollama ok stream=1 model=%s ttft_ms=%d", ollama_model(), self._ttft_ms)
+                    _log.info(
+                        "ollama ok stream=1 model=%s ttft_ms=%d ollama_connect_ms=%d",
+                        ollama_model(),
+                        self._ttft_ms,
+                        self._ollama_connect_ms if self._ollama_connect_ms is not None else -1,
+                    )
                 self._saw_content = True
             return self._merge_tool_usage(chunk)
 
@@ -1025,6 +1098,7 @@ class _OllamaOrFallbackStream:
         self._owner_tid: int | None = None
         self._t0 = time.monotonic()
         self._ttft_ms: int | None = None
+        self._ollama_connect_ms: int | None = None
         self._done_logged = False
 
     def _saw_content_fn(self) -> bool:
@@ -1055,10 +1129,8 @@ class _OllamaOrFallbackStream:
         if controller is not None:
             controller.abort()
             return
-        client = self._ollama_client
-        if client is None:
-            return
-        _abort_http(client, self._ollama_response)
+        # Never sweep the shared pool: only this request's response socket.
+        _abort_http(None, self._ollama_response)
 
     def _close_ollama(self) -> None:
         if self._ollama_response is not None:
@@ -1067,12 +1139,8 @@ class _OllamaOrFallbackStream:
             except Exception:
                 pass
             self._ollama_response = None
-        if self._ollama_client is not None:
-            try:
-                self._ollama_client.close()
-            except Exception:
-                pass
-            self._ollama_client = None
+        # ``_ollama_client`` is the shared pooled client: never close it here.
+        self._ollama_client = None
         self._ollama_iter = None
 
     def _start_ollama(self) -> None:
@@ -1095,12 +1163,11 @@ class _OllamaOrFallbackStream:
             if b is not None
         ]
         connect_s = max(0.05, min(budgets))
-        client = httpx.Client(
-            timeout=_httpx_timeout(OLLAMA_STREAM_INTER_CHUNK_READ_S, connect_s=connect_s)
-        )
+        client = _shared_ollama_client()
         self._ollama_client = client
         pool = getattr(getattr(client, "_transport", None), "_pool", None)
-        controller = HttpAbortController(pool=pool, fallback_client=client, label="ollama")
+        # No fallback client: aborting this request must never sweep the shared pool.
+        controller = HttpAbortController(pool=pool, fallback_client=None, label="ollama")
         self._abort_controller = controller
         self._first_watchdog = WallClockWatchdog(
             self._ollama_timeout, controller.abort, label="ollama-first-token"
@@ -1111,8 +1178,15 @@ class _OllamaOrFallbackStream:
             ).start()
         try:
             req = client.build_request("POST", ollama_chat_url(), headers=headers, json=body)
+            ext = getattr(req, "extensions", None)
+            if isinstance(ext, dict):
+                ext["timeout"] = _httpx_timeout(
+                    OLLAMA_STREAM_INTER_CHUNK_READ_S, connect_s=connect_s
+                ).as_dict()
             controller.attach_request(req)
+            t_send = time.monotonic()
             res = client.send(req, stream=True)
+            self._ollama_connect_ms = int((time.monotonic() - t_send) * 1000)
             controller.register_response(res)
         except BaseException:
             self._cancel_watchdogs()
@@ -1121,7 +1195,6 @@ class _OllamaOrFallbackStream:
         if res.status_code == 429 or res.status_code >= 400:
             self._cancel_watchdogs()
             res.close()
-            client.close()
             self._ollama_client = None
             raise httpx.HTTPStatusError(f"ollama http {res.status_code}", request=res.request, response=res)
         self._ollama_response = res
@@ -1186,7 +1259,12 @@ class _OllamaOrFallbackStream:
             if _chunk_has_content_token(chunk):
                 if not self._saw_content and not self._using_fallback:
                     self._ttft_ms = int((time.monotonic() - self._t0) * 1000)
-                    _log.info("ollama ok stream=1 model=%s ttft_ms=%d", ollama_model(), self._ttft_ms)
+                    _log.info(
+                        "ollama ok stream=1 model=%s ttft_ms=%d ollama_connect_ms=%d",
+                        ollama_model(),
+                        self._ttft_ms,
+                        self._ollama_connect_ms if self._ollama_connect_ms is not None else -1,
+                    )
                 self._saw_content = True
                 if self._first_watchdog is not None:
                     self._first_watchdog.cancel()
