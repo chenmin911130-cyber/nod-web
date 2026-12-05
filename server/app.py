@@ -33,6 +33,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.websockets import WebSocketState
 
 from server.admin import router as admin_router
+from server.meeting_report import router as meeting_report_router
 from server.commerce import router as commerce_router
 from server.cors import cors_origins
 from server.db import User, init_db
@@ -8547,6 +8548,7 @@ app.add_middleware(CanonicalPathRedirectMiddleware)
 app.add_middleware(SecurityHeadersMiddleware)
 app.include_router(commerce_router)
 app.include_router(admin_router)
+app.include_router(meeting_report_router)
 
 
 @app.get("/api/health")

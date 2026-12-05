@@ -1,0 +1,14 @@
+{
+  "sessionId": "synthetic-session",
+  "startedAt": "2026-01-02T03:04:05Z",
+  "durationS": 60,
+  "langHint": "zh",
+  "source": "device",
+  "deviceTranscript": [
+    {
+      "t": 0.1,
+      "text": "示例",
+      "lang": "zh"
+    }
+  ]
+}

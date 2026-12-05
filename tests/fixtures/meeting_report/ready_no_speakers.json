@@ -1,0 +1,31 @@
+{
+  "jobId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "partSize": 5242880,
+  "ackedParts": [
+    0
+  ],
+  "state": "ready",
+  "transcriptSource": "cloud",
+  "transcriptProvider": "assemblyai",
+  "report": {
+    "title": "示例会议",
+    "notes": {
+      "summary": "示例摘要",
+      "takeaways": [],
+      "keyPoints": [],
+      "decisions": [],
+      "actionItems": [],
+      "importantDetails": [],
+      "followUps": [],
+      "revisionNotes": [],
+      "speakers": []
+    },
+    "transcript": [
+      {
+        "t": 0.1,
+        "text": "示例",
+        "lang": "zh"
+      }
+    ]
+  }
+}
