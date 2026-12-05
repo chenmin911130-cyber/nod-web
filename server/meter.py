@@ -539,6 +539,7 @@ def charge_recording(user_id: str, record_id: str, seconds: float, tz: str | Non
     if used >= limit:
         return False, {**other, "ok": False, "reason": "daily_stt"}
     charge = min(seconds, limit - used)
+    utc_day = _day()
     try:
         with db_session() as db:
             db.add(RecordingCharge(user_id=user_id, record_id=record_id, day=day, seconds=charge))
@@ -558,6 +559,14 @@ def charge_recording(user_id: str, record_id: str, seconds: float, tz: str | Non
             )
             if taken.rowcount == 0:
                 raise _ChargeRefused
+            # The operator view counts App recordings too (UTC day, like every other
+            # GlobalDay counter).
+            _ensure_row(db, lambda: GlobalDay(day=utc_day), lambda: db.get(GlobalDay, utc_day) is not None)
+            db.execute(
+                update(GlobalDay)
+                .where(GlobalDay.day == utc_day)
+                .values(stt_seconds=GlobalDay.stt_seconds + charge)
+            )
     except IntegrityError:
         # A concurrent ask for the same recording won the insert: already charged.
         pass
@@ -980,6 +989,99 @@ def admin_overview() -> dict:
             "quota_disabled": QUOTA_DISABLED,
             **_live_counts(),
         }
+
+
+def _recording_daily_limit() -> float | None:
+    """The per-account daily cap `charge_recording` enforces (None when disabled)."""
+    return None if QUOTA_DISABLED else float(DAILY_STT_SECONDS)
+
+
+def _recording_emails(db, user_ids: list[str]) -> dict[str, str]:
+    if not user_ids:
+        return {}
+    rows = db.execute(select(User.id, User.email).where(User.id.in_(user_ids))).all()
+    return {uid: email or "" for uid, email in rows}
+
+
+def admin_recording_usage(days: int = 14, day: str | None = None) -> dict:
+    """Operator view of the daily free minutes, from the charges themselves.
+
+    Days are the users' own quota days — the key `charge_recording` writes — so the
+    report shows the same day the account was charged for. No transcript, report or
+    other content is read here: only (user_id, day, seconds).
+    """
+    limit = _recording_daily_limit()
+    today = datetime.now(timezone.utc).date()
+    with db_session() as db:
+        if day:
+            rows = db.execute(
+                select(
+                    RecordingCharge.user_id,
+                    func.count(),
+                    func.coalesce(func.sum(RecordingCharge.seconds), 0),
+                )
+                .where(RecordingCharge.day == day)
+                .group_by(RecordingCharge.user_id)
+                .order_by(func.coalesce(func.sum(RecordingCharge.seconds), 0).desc())
+                .limit(200)
+            ).all()
+            emails = _recording_emails(db, [uid for uid, _, _ in rows])
+            return {
+                "day": day,
+                "users": [
+                    {
+                        "user_id": uid,
+                        "email": emails.get(uid, ""),
+                        "recordings": int(n or 0),
+                        "seconds": round(float(secs or 0), 1),
+                        "limit_seconds": limit,
+                        "at_limit": limit is not None and float(secs or 0) >= limit,
+                    }
+                    for uid, n, secs in rows
+                ],
+            }
+        span = max(1, min(90, int(days)))
+        first = (today - timedelta(days=span - 1)).strftime("%Y-%m-%d")
+        rows = db.execute(
+            select(
+                RecordingCharge.day,
+                RecordingCharge.user_id,
+                func.count(),
+                func.coalesce(func.sum(RecordingCharge.seconds), 0),
+            )
+            .where(RecordingCharge.day >= first)
+            .group_by(RecordingCharge.day, RecordingCharge.user_id)
+        ).all()
+    buckets: dict[str, dict] = {
+        (today - timedelta(days=offset)).strftime("%Y-%m-%d"): {
+            "recordings": 0,
+            "seconds": 0.0,
+            "users": set(),
+            "at_limit": 0,
+        }
+        for offset in range(span)
+    }
+    for rday, uid, n, secs in rows:
+        bucket = buckets.get(rday)
+        if bucket is None:  # a quota day ahead of UTC (UTC+12 … +14)
+            bucket = buckets[rday] = {"recordings": 0, "seconds": 0.0, "users": set(), "at_limit": 0}
+        bucket["recordings"] += int(n or 0)
+        bucket["seconds"] += float(secs or 0)
+        bucket["users"].add(uid)
+        if limit is not None and float(secs or 0) >= limit:
+            bucket["at_limit"] += 1
+    return {
+        "days": [
+            {
+                "day": rday,
+                "recordings": buckets[rday]["recordings"],
+                "seconds": round(buckets[rday]["seconds"], 1),
+                "users": len(buckets[rday]["users"]),
+                "users_at_limit": buckets[rday]["at_limit"],
+            }
+            for rday in sorted(buckets, reverse=True)
+        ]
+    }
 
 
 def _live_counts() -> dict[str, int]:
