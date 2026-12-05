@@ -9,7 +9,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import RedirectResponse, Response as RawResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
 
 from server import apple_siwa
@@ -17,7 +17,8 @@ from server.db import AuditLog, Feedback, Order, ResetToken, StripeEvent, UsageS
 from server.mailer import send_otp_email, send_otp_no_account_email, send_reset_email
 from server.otp import OTP_OK, consume_otp, persist_otp, reusable_otp_code, new_otp_code
 from server.ratelimit import client_ip
-from server.meter import delete_history_session, delete_user_data, list_history, list_pending_history, plan_of, session_file_key, session_file_url, usage_snapshot
+from server.meter import delete_history_session, delete_user_data, enqueue_apple_revoke, list_history, list_pending_history, plan_of, session_file_key, session_file_url, usage_snapshot
+from server.models import AppleRevokePending
 from server.secret_box import decrypt_token, encrypt_token
 from server.security import (
     NATIVE_RETURN_COOKIE,
@@ -492,9 +493,17 @@ def _store_apple_refresh_token(user_id: str, apple_sub: str, code: str) -> None:
             return
         encrypted = encrypt_token(res.refresh_token)
         with db_session() as db:
-            row = db.get(User, user_id)
-            if row is not None:
-                row.apple_refresh_token = encrypted
+            # Row lock, then re-check: a concurrent delete may already have soft-deleted
+            # the account, and writing the token afterwards would leave an orphan
+            # credential nobody would ever revoke.
+            row = db.execute(select(User).where(User.id == user_id).with_for_update()).scalars().first()
+            if row is None:
+                return
+            if row.deleted_at is not None:
+                enqueue_apple_revoke(db, user_id, encrypted)
+                log.info("apple token queued user=%s", user_id)
+                return
+            row.apple_refresh_token = encrypted
     except Exception as exc:
         log.warning("apple token store failed user=%s err=%s", user_id, type(exc).__name__)
 
@@ -751,40 +760,183 @@ def download_session_file(
     return RedirectResponse(url, status_code=302)
 
 
-def _revoke_apple_for_user(user_id: str) -> None:
-    """Best-effort. NEVER raises. Deletion must succeed even if this fails."""
+# S-02: how long one claim owns a pending revoke before another worker may take it
+# over, and the backoff ceiling for tokens Apple has not accepted yet.
+APPLE_REVOKE_LEASE_S = 60
+APPLE_REVOKE_MAX_BACKOFF_S = 24 * 60 * 60
+APPLE_REVOKE_MAX_BATCH = 50
+_APPLE_REVOKE_REVOKED = ("revoked", "already_invalid")
+
+
+def _apple_revoke_backoff_s(attempts: int) -> int:
+    """min(60 * 2**attempts, 24h) — bounded, so a permanent failure never spins.
+
+    The exponent is clamped before the shift: ``attempts`` comes from the database and
+    a corrupt/large value must not build a giant integer here.
+    """
+    exponent = min(max(int(attempts or 0), 0), 20)
+    return min(60 * (2**exponent), APPLE_REVOKE_MAX_BACKOFF_S)
+
+
+def _claim_apple_revoke(pending_id: str, now=None) -> str | None:
+    """Take the lease on one pending revoke; ``None`` when someone else holds it.
+
+    A single guarded UPDATE is the claim: only one caller can move ``next_retry_at``
+    out of the past, and the new ``lease_token`` identifies that caller for the
+    finalise step.
+    """
+    at = now or utcnow()
+    lease = new_id()
+    with db_session() as db:
+        result = db.execute(
+            update(AppleRevokePending)
+            .where(AppleRevokePending.id == pending_id, AppleRevokePending.next_retry_at <= at)
+            .values(next_retry_at=at + timedelta(seconds=APPLE_REVOKE_LEASE_S), lease_token=lease)
+        )
+        if result.rowcount != 1:
+            return None
+    return lease
+
+
+def _revoke_pending_once(pending_id: str, *, now=None) -> str:
+    """Claim, call Apple, then finalise only while still holding the claim.
+
+    Returns ``revoked``, ``retried`` or ``skipped`` (lost the claim, row already gone,
+    or a database error while claiming/finalising). Never raises — the account delete
+    has already been committed by the time this runs, so a retry-queue problem must
+    not be able to turn a successful deletion into an error. The row and its lease stay
+    durable in every failure path: claiming a row and then failing to read it leaves the
+    claim to expire, and a failed finalise leaves the same lease to expire.
+    """
+    at = now or utcnow()
+    try:
+        lease = _claim_apple_revoke(pending_id, at)
+        if lease is None:
+            return "skipped"
+        with db_session() as db:
+            row = db.get(AppleRevokePending, pending_id)
+            if row is None:
+                return "skipped"
+            user_id = row.user_id
+            token_ct = row.token_ct or ""
+            attempts = int(row.attempts or 0)
+    except Exception as exc:
+        log.warning("apple_revoke_claim_failed pending=%s err=%s", pending_id, type(exc).__name__)
+        return "skipped"
+
+    ok = False
+    outcome = "failed"
+    try:
+        if not apple_siwa.siwa_configured():
+            outcome = "not_configured"
+        else:
+            plain = decrypt_token(token_ct)
+            if plain is None:
+                # The ciphertext is kept: a restored/rotated key can still decrypt it.
+                outcome = "decrypt"
+            else:
+                outcome = apple_siwa.revoke_refresh_token(plain, log_ctx=f"user={user_id}")
+                ok = outcome in _APPLE_REVOKE_REVOKED
+    except Exception as exc:
+        outcome = "error"
+        log.warning("apple_revoke failed user=%s pending=%s err=%s", user_id, pending_id, type(exc).__name__)
+
+    try:
+        if ok:
+            with db_session() as db:
+                result = db.execute(
+                    delete(AppleRevokePending).where(
+                        AppleRevokePending.id == pending_id,
+                        AppleRevokePending.lease_token == lease,
+                    )
+                )
+            if result.rowcount != 1:
+                log.warning("apple_revoke_lease_lost user=%s pending=%s", user_id, pending_id)
+                return "skipped"
+            log.info("apple_revoke user=%s pending=%s outcome=%s", user_id, pending_id, outcome)
+            return "revoked"
+
+        attempts += 1
+        retry_at = at + timedelta(seconds=_apple_revoke_backoff_s(attempts))
+        with db_session() as db:
+            result = db.execute(
+                update(AppleRevokePending)
+                .where(
+                    AppleRevokePending.id == pending_id,
+                    AppleRevokePending.lease_token == lease,
+                )
+                .values(attempts=attempts, next_retry_at=retry_at, last_outcome=outcome, lease_token="")
+            )
+        if result.rowcount != 1:
+            log.warning("apple_revoke_lease_lost user=%s pending=%s", user_id, pending_id)
+            return "skipped"
+    except Exception as exc:
+        log.warning("apple_revoke_finalize_failed user=%s pending=%s err=%s", user_id, pending_id, type(exc).__name__)
+        return "skipped"
+    log.warning(
+        "apple_revoke_retry user=%s pending=%s outcome=%s attempts=%d",
+        user_id,
+        pending_id,
+        outcome,
+        attempts,
+    )
+    return "retried"
+
+
+def retry_apple_revokes(limit: int = 50, now=None) -> dict:
+    """Drain up to ``limit`` due pending Apple revokes. Callers (S-04) own scheduling.
+
+    ``limit`` is clamped to ``APPLE_REVOKE_MAX_BATCH`` (50), so one sweep can never
+    take the whole table. Returns ``{"claimed", "revoked", "retried", "abandoned"}``.
+    ``abandoned`` stays 0 on purpose: a token Apple rejects is retried with a bounded
+    backoff instead of being dropped, so there is no dead state to count. Never raises.
+    """
+    at = now or utcnow()
+    counts = {"claimed": 0, "revoked": 0, "retried": 0, "abandoned": 0}
+    try:
+        bounded = min(int(limit), APPLE_REVOKE_MAX_BATCH)
+    except (TypeError, ValueError):
+        return counts
+    if bounded <= 0:
+        return counts
     try:
         with db_session() as db:
-            row = db.get(User, user_id)
-            if row is None:
-                return
-            apple_sub = (row.apple_sub or "").strip()
-            blob = (row.apple_refresh_token or "").strip()
-        if not apple_sub:
-            return
-        if not blob:
-            log.info("apple_revoke_skipped user=%s reason=no_token", user_id)
-            return
-        if not apple_siwa.siwa_configured():
-            log.info("apple_revoke_skipped user=%s reason=not_configured", user_id)
-            return
-        plain = decrypt_token(blob)
-        if plain is None:
-            log.warning("apple_revoke_failed user=%s reason=decrypt", user_id)
-            return
-        outcome = apple_siwa.revoke_refresh_token(plain, log_ctx=f"user={user_id}")
-        if outcome == "failed":
-            log.warning("apple_revoke_failed user=%s outcome=%s", user_id, outcome)
-        else:
-            log.info("apple_revoke user=%s outcome=%s", user_id, outcome)
+            ids = db.execute(
+                select(AppleRevokePending.id)
+                .where(AppleRevokePending.next_retry_at <= at)
+                .order_by(AppleRevokePending.next_retry_at.asc())
+                .limit(bounded)
+            ).scalars().all()
     except Exception as exc:
-        log.warning("apple_revoke_failed user=%s err=%s", user_id, type(exc).__name__)
+        log.warning("apple_revoke_sweep_failed err=%s", type(exc).__name__)
+        return counts
+    for pending_id in ids:
+        try:
+            result = _revoke_pending_once(pending_id, now=at)
+        except Exception as exc:
+            # One bad candidate must not abort the sweep; its row stays queued.
+            log.warning("apple_revoke_candidate_failed pending=%s err=%s", pending_id, type(exc).__name__)
+            continue
+        if result == "skipped":
+            continue
+        counts["claimed"] += 1
+        if result == "revoked":
+            counts["revoked"] += 1
+        else:
+            counts["retried"] += 1
+    return counts
 
 
 @router.delete("/api/account")
 def delete_account(user: User = Depends(current_user), response: Response = None):
-    _revoke_apple_for_user(user.id)
-    delete_user_data(user.id)
+    pending_id = delete_user_data(user.id)
+    if pending_id:
+        # One in-request attempt; if it fails the queued row stays and is retried later.
+        # The delete is already committed, so nothing here may raise into the request.
+        try:
+            _revoke_pending_once(pending_id)
+        except Exception as exc:
+            log.warning("apple_revoke_attempt_failed user=%s pending=%s err=%s", user.id, pending_id, type(exc).__name__)
     if response is not None:
         response.delete_cookie(key="nod_session", path="/")
     log.info("deleted account user=%s", user.id)

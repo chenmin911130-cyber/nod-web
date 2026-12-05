@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 
 from datetime import datetime, timedelta, timezone
@@ -8,7 +9,7 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 
 from server.db import Feedback, GlobalDay, HistoryItem, UsageDay, UsageSession, User, db_session, utcnow
-from server.models import MeetingReportJob
+from server.models import AppleRevokePending, MeetingReportJob
 from server.security import new_id
 from server.settings import (
     DAILY_STT_SECONDS,
@@ -770,17 +771,66 @@ def write_session_notes(user_id: str, session_id: str) -> None:
         set_session_file(session_id, notes_key=key)
 
 
-def delete_user_data(user_id: str) -> None:
+def enqueue_apple_revoke(db, user_id: str, token_ct: str) -> str | None:
+    """Queue one encrypted Apple refresh token for revocation, inside the caller's transaction.
+
+    Returns the new pending id, or ``None`` when this exact ciphertext is already
+    queued (the idempotency key is the ciphertext hash, so a repeated delete cannot
+    queue twice while two different tokens of one account keep two rows). The
+    ciphertext is moved as-is: nothing is re-encrypted, and nothing is dropped when
+    the same transaction later fails.
+    """
+    blob = (token_ct or "").strip()
+    if not blob or not user_id:
+        return None
+    idem = hashlib.sha256(blob.encode("utf-8")).hexdigest()
+    already = db.execute(
+        select(AppleRevokePending.id).where(AppleRevokePending.idem_key == idem)
+    ).scalar_one_or_none()
+    if already:
+        return None
+    pending_id = new_id()
+    now = utcnow()
+    try:
+        # A savepoint keeps the caller's transaction (the account delete) alive if a
+        # concurrent writer queued the same token between the read and the insert.
+        with db.begin_nested():
+            db.add(
+                AppleRevokePending(
+                    id=pending_id,
+                    user_id=user_id,
+                    idem_key=idem,
+                    token_ct=blob,
+                    attempts=0,
+                    last_outcome="",
+                    created_at=now,
+                    next_retry_at=now,
+                    lease_token="",
+                )
+            )
+            db.flush()
+    except IntegrityError:
+        return None
+    return pending_id
+
+
+def delete_user_data(user_id: str) -> str | None:
     from server.r2 import delete_prefix
 
     delete_prefix(f"users/{user_id}/")
+    pending_id: str | None = None
     with db_session() as db:
         db.execute(delete(MeetingReportJob).where(MeetingReportJob.user_id == user_id))
         db.execute(delete(HistoryItem).where(HistoryItem.user_id == user_id))
         db.execute(delete(UsageSession).where(UsageSession.user_id == user_id))
         db.execute(delete(UsageDay).where(UsageDay.user_id == user_id))
-        user = db.get(User, user_id)
+        user = db.execute(select(User).where(User.id == user_id).with_for_update()).scalars().first()
         if user:
+            token_ct = (user.apple_refresh_token or "").strip()
+            if (user.apple_sub or "").strip() and token_ct:
+                # Same transaction as the soft delete: the ciphertext is queued before
+                # the user row lets go of it, so a failed revoke is never lost.
+                pending_id = enqueue_apple_revoke(db, user.id, token_ct)
             user.deleted_at = utcnow()
             user.email = f"deleted-{user_id[:10]}@invalid.local"
             user.password_hash = hash_placeholder()
@@ -789,6 +839,7 @@ def delete_user_data(user_id: str) -> None:
             user.stripe_subscription_id = ""
             user.recording_consent_at = None
             user.apple_refresh_token = ""
+    return pending_id
 
 
 def hash_placeholder() -> str:
