@@ -4,7 +4,7 @@ The iOS app transcribes on the device, so no server listen time is metered. The
 recording is charged once, when its report is asked for (`charge_recording`).
 """
 
-from datetime import datetime
+from datetime import datetime, timezone
 from unittest import mock
 from zoneinfo import ZoneInfo
 
@@ -243,3 +243,172 @@ def test_store_false_on_ask_frame_disables_server_history():
         sess.dispatch({"type": "ask", "text": "q", "mode": "listen_ask", "store": False})
     assert sess.pipeline._no_server_history is True
     sess.ask.assert_called_once()
+
+
+# --- P2-QUOTA-SERVER: the QA findings F1–F6, one test each. ----------------
+
+def _zone_on_another_day() -> str:
+    """An IANA zone whose calendar date differs from UTC right now.
+
+    Picking a fixed zone would make the test pass on the broken code whenever the
+    wall clock happens to put both zones on the same date; +14 always differs once
+    UTC is past 10:00, -12 always differs before 12:00.
+    """
+    utc_today = datetime.now(timezone.utc).date()
+    for name in ("Pacific/Kiritimati", "Etc/GMT+12"):
+        if datetime.now(ZoneInfo(name)).date() != utc_today:
+            return name
+    raise AssertionError("no IANA zone is on another date")
+
+
+def test_other_zone_cannot_open_a_second_day_bucket(meter_env, monkeypatch):
+    """F1: filling one zone's day must not hand the same account another day."""
+    from server.meter import charge_recording
+
+    _limit(monkeypatch, 5400)
+    uid = _user(meter_env)
+    elsewhere = _zone_on_another_day()
+    assert charge_recording(uid, "rec-utc", 5400, "Etc/UTC")[0]
+    ok, snap = charge_recording(uid, "rec-east", 60, elsewhere)
+    assert not ok
+    assert snap["reason"] == "daily_stt"
+    with meter_env() as db:
+        assert db.query(UsageDay).filter_by(user_id=uid).count() == 1
+
+
+def test_zone_change_is_adopted_after_a_charge_free_day(meter_env, monkeypatch):
+    """F1: a real move (no charge for 24 h) does move the quota day."""
+    from datetime import timedelta
+
+    from server.db import QuotaZone, utcnow
+    from server.meter import charge_recording
+
+    _limit(monkeypatch, 5400)
+    uid = _user(meter_env)
+    charge_recording(uid, "rec-utc", 60, "Etc/UTC")
+    with meter_env() as db:
+        db.query(RecordingCharge).filter_by(user_id=uid).one().created_at = utcnow() - timedelta(hours=25)
+    charge_recording(uid, "rec-east", 60, "Pacific/Kiritimati")
+    with meter_env() as db:
+        assert db.get(QuotaZone, uid).tz == "Pacific/Kiritimati"
+
+
+def test_ask_mode_native_notes_still_charges(meter_env, monkeypatch):
+    """F2: mode="ask" + a [NOD_NOTES payload is a notes report and must be charged."""
+    _limit(monkeypatch, 5400)
+    _user(meter_env)
+    events: list[dict] = []
+    sess = _ask_session(events)
+    gate = mock.Mock(return_value=True)
+    sess._ensure_usage = gate
+    sess.ask(
+        "[NOD_NOTES:meeting:zh]\nhi",
+        None,
+        "ask",
+        think=False,
+        usage={"record_id": "rec-ask", "duration_s": 600, "tz": "UTC"},
+    )
+    gate.assert_called_once_with(True)
+    with meter_env() as db:
+        assert db.query(RecordingCharge).count() == 1
+    quota = [e for e in events if e["type"] == "quota"]
+    assert quota and quota[-1]["daily_stt_seconds"] == 600
+
+
+def test_queued_native_ask_keeps_usage_for_the_retry(meter_env, monkeypatch):
+    """F3: the charge is already paid, so the requeued ask must carry its `usage`."""
+    from server.meter import charge_recording
+
+    _limit(monkeypatch, 5400)
+    _user(meter_env)
+    charge_recording("u1", "rec-0", 4800, "UTC")
+    events: list[dict] = []
+    sess = _ask_session(events)
+    sess._ensure_usage = mock.Mock(return_value=True)
+    usage = {"record_id": "rec-q", "duration_s": 600, "tz": "UTC"}
+    sess.ask("[NOD_NOTES:meeting:zh]\nhi", None, "notes", think=False, usage=usage)
+    assert not any(e["type"] == "quota_exceeded" for e in events)
+    with meter_env() as db:
+        assert db.query(RecordingCharge).filter_by(record_id="rec-q").count() == 1
+    forward = mock.Mock()
+    sess.ask = forward
+    sess._drain_pending_ask()
+    forward.assert_called_once()
+    assert forward.call_args.kwargs["usage"] == usage
+
+
+def test_concurrent_charges_never_exceed_the_daily_limit(meter_env, monkeypatch):
+    """F4: two asks that both read a stale used=0 must still stay at the limit."""
+    from server.meter import charge_recording
+
+    _limit(monkeypatch, 5400)
+    uid = _user(meter_env)
+    stale = {"ok": True, "reason": "", "daily_stt_seconds": 0, "daily_stt_limit": 5400}
+    with mock.patch("server.meter.usage_snapshot", return_value=stale):
+        assert charge_recording(uid, "rec-a", 5400, "UTC")[0]
+        ok, snap = charge_recording(uid, "rec-b", 5400, "UTC")
+    assert not ok
+    assert snap["reason"] == "daily_stt"
+    with meter_env() as db:
+        total = sum(row.stt_seconds for row in db.query(UsageDay).filter_by(user_id=uid))
+        assert total == 5400
+        assert db.query(RecordingCharge).filter_by(record_id="rec-b").count() == 0
+
+
+def test_report_refused_by_another_limit_is_not_charged(meter_env, monkeypatch):
+    """F5: a limit other than daily_stt is checked before anything is written."""
+    from server.db import UsageSession, utcnow
+    from server.meter import charge_recording, usage_snapshot
+
+    _limit(monkeypatch, 5400)
+    uid = _user(meter_env)
+    with meter_env() as db:
+        db.add(UsageSession(id="s-llm", user_id=uid, mode="meeting", started_at=utcnow(), llm_input_tokens=10**9))
+    assert usage_snapshot(uid, "UTC")["reason"] == "llm"
+    ok, snap = charge_recording(uid, "rec-1", 600, "UTC")
+    assert not ok
+    assert snap["reason"] == "llm"
+    with meter_env() as db:
+        assert db.query(RecordingCharge).count() == 0
+        assert db.query(UsageDay).count() == 0
+
+
+def test_daily_stt_copy_does_not_promise_utc_midnight():
+    """F6: the day resets at the user's local midnight, so the copy must not say UTC."""
+    from server.app import _quota_copy
+
+    text = _quota_copy({"reason": "daily_stt", "daily_stt_limit": 5400})
+    assert "UTC" not in text
+    assert "local midnight" in text
+
+
+def test_account_deletion_removes_the_quota_zone(meter_env, monkeypatch):
+    from server.db import QuotaZone
+    from server.meter import charge_recording, delete_user_data
+
+    _limit(monkeypatch, 5400)
+    uid = _user(meter_env)
+    charge_recording(uid, "rec-1", 300, "Pacific/Auckland")
+    assert charge_recording(uid, "rec-2", 300, "Pacific/Auckland")[0]
+    delete_user_data(uid)
+    with meter_env() as db:
+        assert db.query(QuotaZone).filter_by(user_id=uid).count() == 0
+
+
+def test_missing_declaration_does_not_move_the_anchored_zone(meter_env, monkeypatch):
+    """A caller without X-Nod-TZ (admin console, web login) has no opinion on the
+    zone: it must not re-anchor an idle account to UTC."""
+    from datetime import timedelta
+
+    from server.db import QuotaZone, utcnow
+    from server.meter import charge_recording, resolve_quota_zone
+
+    _limit(monkeypatch, 5400)
+    uid = _user(meter_env)
+    charge_recording(uid, "rec-nz", 60, "Pacific/Auckland")
+    with meter_env() as db:
+        db.query(RecordingCharge).filter_by(user_id=uid).one().created_at = utcnow() - timedelta(hours=25)
+    assert resolve_quota_zone(uid) == "Pacific/Auckland"
+    assert resolve_quota_zone(uid, "") == "Pacific/Auckland"
+    with meter_env() as db:
+        assert db.get(QuotaZone, uid).tz == "Pacific/Auckland"

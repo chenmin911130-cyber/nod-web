@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 
-from server.db import Feedback, GlobalDay, HistoryItem, RecordingCharge, UsageDay, UsageSession, User, db_session, utcnow
+from server.db import Feedback, GlobalDay, HistoryItem, QuotaZone, RecordingCharge, UsageDay, UsageSession, User, db_session, utcnow
 from server.security import new_id
 from server.settings import (
     DAILY_STT_SECONDS,
@@ -38,6 +38,73 @@ def _day(tz: str | None = None) -> str:
     """Quota day key. Native clients send their zone so the free daily minutes
     reset at the user's local midnight; everything else stays on UTC."""
     return datetime.now(_zone(tz)).strftime("%Y-%m-%d")
+
+
+def _valid_zone_name(tz: str | None) -> str:
+    """A client-declared zone as a storable IANA name, or "" when unusable."""
+    name = (tz or "").strip()[:64]
+    if not name:
+        return ""
+    try:
+        from zoneinfo import ZoneInfo
+
+        ZoneInfo(name)
+    except Exception:
+        return ""
+    return name
+
+
+def _charge_within_a_day(user_id: str) -> bool:
+    """True when this account was charged in the last 24 h. A zone change is only
+    a real move (not a second allowance) when nothing was charged that recently."""
+    with db_session() as db:
+        last = db.execute(
+            select(func.max(RecordingCharge.created_at)).where(RecordingCharge.user_id == user_id)
+        ).scalar()
+    if last is None:
+        return False
+    if last.tzinfo is None:  # SQLite hands back a naive UTC datetime
+        last = last.replace(tzinfo=timezone.utc)
+    return last > utcnow() - timedelta(hours=24)
+
+
+def resolve_quota_zone(user_id: str, tz: str | None = None) -> str:
+    """The IANA zone that owns this account's quota day ("" means UTC).
+
+    F1: the zone is anchored to the account, so charging and the `/api/me`
+    snapshot always agree on one day. The first declared zone wins; a later,
+    different zone is adopted only when the account has not been charged for
+    24 h — a real move, not a client shopping for a fresh daily allowance.
+    """
+    declared = _valid_zone_name(tz)
+    if not user_id:
+        return declared
+    with db_session() as db:
+        row = db.get(QuotaZone, user_id)
+        if row is None:
+            sp = db.begin_nested()
+            try:
+                db.add(QuotaZone(user_id=user_id, tz=declared))
+                sp.commit()
+                return declared
+            except IntegrityError:
+                # A concurrent ask anchored first; agree with it rather than both.
+                sp.rollback()
+                row = db.get(QuotaZone, user_id)
+                return (row.tz or "").strip() if row else declared
+        stored = (row.tz or "").strip()
+        if stored == declared:
+            return stored
+        if not declared:
+            # No declaration is not a move: a caller without X-Nod-TZ (the admin
+            # console, a web login, server-side metering) must not re-anchor the
+            # account to UTC and shorten or extend its current day.
+            return stored
+        if _charge_within_a_day(user_id):
+            return stored
+        row.tz = declared
+        row.updated_at = utcnow()
+        return declared
 
 
 def _dump_sources(sources: dict | None) -> str:
@@ -112,11 +179,12 @@ def _cost_llm(inp: int, out: int) -> float:
 def usage_snapshot(user_id: str, tz: str | None = None, ignore_daily_stt: bool = False) -> dict:
     """`ignore_daily_stt` lets an already-charged recording's report through when the
     daily minutes are used up; every other limit still applies."""
-    day = _day(tz)
     with db_session() as db:
         user = db.get(User, user_id)
         if user is None:
             return {"ok": False, "reason": "no_user"}
+        # The anchored zone, not the one this request happens to declare (F1).
+        day = _day(resolve_quota_zone(user_id, tz))
         plan = plan_of(user)
         start = _month_start()
         stt = (
@@ -425,6 +493,10 @@ def _bump(db, user_id: str, stt: float, inp: int, out: int, cost: float) -> None
 MAX_RECORDING_CHARGE_SECONDS = 8 * 3600
 
 
+class _ChargeRefused(Exception):
+    """The conditional UsageDay update found the day full: roll the charge row back."""
+
+
 def charge_recording(user_id: str, record_id: str, seconds: float, tz: str | None = None) -> tuple[bool, dict]:
     """Charge one native (on-device transcribed) recording against today's free minutes.
 
@@ -442,9 +514,10 @@ def charge_recording(user_id: str, record_id: str, seconds: float, tz: str | Non
     if seconds != seconds or seconds < 0:  # NaN / negative
         seconds = 0.0
     seconds = min(seconds, float(MAX_RECORDING_CHARGE_SECONDS))
-    day = _day(tz)
+    zone = resolve_quota_zone(user_id, tz)
+    day = _day(zone)
     if not record_id:
-        return True, usage_snapshot(user_id, tz)
+        return True, usage_snapshot(user_id, zone)
     with db_session() as db:
         already = db.execute(
             select(RecordingCharge.id).where(
@@ -452,14 +525,19 @@ def charge_recording(user_id: str, record_id: str, seconds: float, tz: str | Non
             )
         ).scalar_one_or_none()
     if already is not None:
-        return True, usage_snapshot(user_id, tz)
-    snap = usage_snapshot(user_id, tz)
+        return True, usage_snapshot(user_id, zone)
+    snap = usage_snapshot(user_id, zone)
     if QUOTA_DISABLED:
         return True, snap
-    used = float(snap.get("daily_stt_seconds") or 0)
+    # F5: every other limit is checked BEFORE anything is written, so a report that
+    # is about to be refused for a monthly / global limit never leaves a charge.
+    other = usage_snapshot(user_id, zone, ignore_daily_stt=True)
+    if not other.get("ok"):
+        return False, other
+    used = float(other.get("daily_stt_seconds") or 0)
     limit = float(DAILY_STT_SECONDS)
     if used >= limit:
-        return False, {**snap, "ok": False, "reason": "daily_stt"}
+        return False, {**other, "ok": False, "reason": "daily_stt"}
     charge = min(seconds, limit - used)
     try:
         with db_session() as db:
@@ -467,15 +545,28 @@ def charge_recording(user_id: str, record_id: str, seconds: float, tz: str | Non
             db.flush()
             row = select(UsageDay.id).where(UsageDay.user_id == user_id, UsageDay.day == day)
             _ensure_row(db, lambda: UsageDay(user_id=user_id, day=day), lambda: db.scalar(row) is not None)
-            db.execute(
+            # F4: the cap is enforced by the UPDATE itself, so two asks that both read
+            # a stale `used` can never add up past the limit.
+            taken = db.execute(
                 update(UsageDay)
-                .where(UsageDay.user_id == user_id, UsageDay.day == day)
+                .where(
+                    UsageDay.user_id == user_id,
+                    UsageDay.day == day,
+                    UsageDay.stt_seconds + charge <= limit,
+                )
                 .values(stt_seconds=UsageDay.stt_seconds + charge)
             )
+            if taken.rowcount == 0:
+                raise _ChargeRefused
     except IntegrityError:
         # A concurrent ask for the same recording won the insert: already charged.
         pass
-    return True, usage_snapshot(user_id, tz)
+    except _ChargeRefused:
+        # The rollback removed this ask's RecordingCharge: nothing was charged, so
+        # the recording is refused exactly like a day that was already full.
+        snap = usage_snapshot(user_id, zone)
+        return False, {**snap, "ok": False, "reason": "daily_stt"}
+    return True, usage_snapshot(user_id, zone)
 
 
 def consume_stt(user_id: str, seconds: float, session_id: str | None) -> tuple[bool, dict]:
@@ -835,6 +926,7 @@ def delete_user_data(user_id: str) -> None:
         db.execute(delete(UsageSession).where(UsageSession.user_id == user_id))
         db.execute(delete(UsageDay).where(UsageDay.user_id == user_id))
         db.execute(delete(RecordingCharge).where(RecordingCharge.user_id == user_id))
+        db.execute(delete(QuotaZone).where(QuotaZone.user_id == user_id))
         user = db.get(User, user_id)
         if user:
             user.deleted_at = utcnow()

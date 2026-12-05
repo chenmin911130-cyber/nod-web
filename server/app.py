@@ -1435,7 +1435,7 @@ def _quota_copy(snap: dict) -> str:
     if reason == "sessions":
         return f"Monthly session limit reached ({snap.get('session_limit') or 60}). Resets on the 1st."
     if reason == "daily_stt":
-        return f"Daily listening limit reached ({_fmt_hours(snap.get('daily_stt_limit'))}). Resets at midnight UTC."
+        return f"Daily listening limit reached ({_fmt_hours(snap.get('daily_stt_limit'))}). Resets at local midnight."
     if reason == "llm":
         return f"Monthly token limit reached ({snap.get('llm_limit') or 100000:,}). Resets on the 1st."
     if reason == "daily":
@@ -3604,7 +3604,7 @@ class Session:
         self._busy_lock = threading.Lock()
         self._busy_token: object | None = None
         self._pending_q: collections.deque[tuple[str, str | None, str, int, bool, str]] = collections.deque(maxlen=8)
-        self._pending_asks: list[tuple[str, str, Any, bool, str, str]] = []
+        self._pending_asks: list[tuple[str, str, Any, bool, str, str, dict | None]] = []
         self._pending_wait: tuple[str | None, float, str | None] = (None, 0.0, None)
         # Live Q&A semantic buffer (issue #191). Consecutive finals accumulate by
         # STT turn identity; the model judges completeness. None of this touches
@@ -8118,10 +8118,12 @@ class Session:
         # generation, no matter which path (ask, manual, interview voice)
         # held the busy flag — otherwise they sit until the next question.
         if self._pending_asks:
-            nxt, md, fl, th, ro, sid = self._pending_asks.pop(0)
+            nxt, md, fl, th, ro, sid, us = self._pending_asks.pop(0)
             # #182: re-submit with the Think value (and the submit identity) the item
-            # was QUEUED with, not whatever the switch says now.
-            self.ask(nxt, fl, md, think=th, retry_of=ro, submit_id=sid)
+            # was QUEUED with, not whatever the switch says now. F3: `usage` rides
+            # along too, so a recording charged before it was queued is still let
+            # through after the requeue instead of being refused as over the limit.
+            self.ask(nxt, fl, md, think=th, retry_of=ro, submit_id=sid, usage=us)
 
     def ask(
         self,
@@ -8158,6 +8160,18 @@ class Session:
             display = display or llm_text
         if files and mode == "ask":
             mode = "file_ask"
+        body = llm_text
+        if body.startswith(("[NOD_TRANSLATE", "[NOD_CATCH", "[NOD_ASK", "[NOD_NOTES")):
+            nl = body.find("\n")
+            body = body[nl + 1:].strip() if nl >= 0 else body
+        if mode == "ask" and body.startswith("Translate to "):
+            mode = "translate"
+        if mode == "ask" and (body.startswith("Listener question:") or llm_text.lstrip().startswith("[NOD_ASK")):
+            mode = "listen_ask"
+        # F2: normalize before the charge gate, or a `mode="ask"` frame carrying a
+        # [NOD_NOTES payload writes the report and charges nothing.
+        if mode == "ask" and (body.startswith("Write structured notes") or llm_text.lstrip().startswith("[NOD_NOTES")):
+            mode = "notes"
         allow_daily = False
         if usage and mode == "notes" and self.user_id:
             # Native report ask: charge this recording's duration against the free
@@ -8184,16 +8198,6 @@ class Session:
             self.pipeline._no_server_history = True
         if not self._ensure_usage(allow_daily):
             return
-        body = llm_text
-        if body.startswith(("[NOD_TRANSLATE", "[NOD_CATCH", "[NOD_ASK", "[NOD_NOTES")):
-            nl = body.find("\n")
-            body = body[nl + 1:].strip() if nl >= 0 else body
-        if mode == "ask" and body.startswith("Translate to "):
-            mode = "translate"
-        if mode == "ask" and (body.startswith("Listener question:") or llm_text.lstrip().startswith("[NOD_ASK")):
-            mode = "listen_ask"
-        if mode == "ask" and (body.startswith("Write structured notes") or llm_text.lstrip().startswith("[NOD_NOTES")):
-            mode = "notes"
         if mode == "ask" and self._workspace == "interview":
             # A manual submit takes priority over the auto completeness gate and
             # must prevent the same candidate from being auto-answered (#191).
@@ -8201,11 +8205,11 @@ class Session:
         tok = self._claim_busy()
         if not tok:
             if mode == "ask" and self._workspace == "interview":
-                self._pending_asks.append((user_text, mode, files, think_flag, retry_of, submit_id))
+                self._pending_asks.append((user_text, mode, files, think_flag, retry_of, submit_id, usage))
                 self.emit({"type": "status", "text": "Question queued · answering the previous one"})
                 return
             if mode in ("translate", "notes", "listen_ask", "file_ask"):
-                self._pending_asks.append((user_text, mode, files, think_flag, retry_of, submit_id))
+                self._pending_asks.append((user_text, mode, files, think_flag, retry_of, submit_id, usage))
                 return
             self.emit({"type": "status", "text": "Still working, please wait"})
             self.emit({"type": "done", "id": "", "stt": 0, "llm": 0, "ok": False})

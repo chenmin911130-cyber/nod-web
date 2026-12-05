@@ -191,6 +191,21 @@ class GlobalDay(Base):
     llm_tokens: Mapped[int] = mapped_column(Integer, default=0)
 
 
+class QuotaZone(Base):
+    """The zone that anchors this account's quota day (P2-QUOTA-SERVER F1).
+
+    The client declares its IANA zone on every ask, but one account must have one
+    live quota day: without the anchor the same UTC day yields several full daily
+    allowances by switching zones. `meter.resolve_quota_zone` owns every write.
+    """
+
+    __tablename__ = "quota_zones"
+
+    user_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    tz: Mapped[str] = mapped_column(String(64), default="")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class Order(Base):
     __tablename__ = "orders"
 
