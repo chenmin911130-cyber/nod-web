@@ -2,7 +2,7 @@ import { useEffect, type ReactNode } from 'react'
 import { applySeo, track } from './track'
 import './Site.css'
 import { PRODUCT_NAME } from '../brand'
-import { CONSENT_LEAD, CONSENT_USE, CONTACT_EMAIL, TERMS_SERVICE } from '../legalCopy'
+import { CONSENT_LEAD, CONSENT_USE, CONTACT_EMAIL, PRIVACY_AUDIO, TERMS_SERVICE } from '../legalCopy'
 import { PRIVACY_POLICY, SUPPORT } from './content'
 import Markdown from './markdown'
 import { SITE_ORIGIN, siteUrl } from '../siteOrigin'
@@ -13,12 +13,14 @@ function Shell({
   path,
   description,
   eyebrow = 'LEGAL',
+  headerCta = true,
   children,
 }: {
   title: string
   path: string
   description: string
   eyebrow?: string
+  headerCta?: boolean
   children: ReactNode
 }) {
   useEffect(() => {
@@ -40,9 +42,11 @@ function Shell({
             {PRODUCT_NAME}
           </a>
           <div className="header-actions">
-            <a className="button button-cyan header-cta" href="/signup">
-              Get started
-            </a>
+            {headerCta ? (
+              <a className="button button-cyan header-cta" href="/signup">
+                Get started
+              </a>
+            ) : null}
           </div>
         </div>
       </header>
@@ -66,8 +70,10 @@ export function PrivacyPage() {
       title="Privacy Policy"
       path="/privacy"
       description="How the Nodpilot 1.0 app handles audio, text, and saved content."
+      headerCta={false}
     >
       <Markdown source={PRIVACY_POLICY} contactEmail={CONTACT_EMAIL} />
+      <Markdown source={PRIVACY_AUDIO} contactEmail={CONTACT_EMAIL} />
     </Shell>
   )
 }
