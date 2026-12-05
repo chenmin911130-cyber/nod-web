@@ -815,9 +815,14 @@ def enqueue_apple_revoke(db, user_id: str, token_ct: str) -> str | None:
 
 
 def delete_user_data(user_id: str) -> str | None:
-    from server.r2 import delete_prefix
+    from server import meeting_report
 
-    delete_prefix(f"users/{user_id}/")
+    # Queue this account's meeting-report cleanup in its own committed transaction
+    # before any row disappears, so a vendor/R2 outage cannot lose the work. The
+    # helper also owns the best-effort drain of ``users/{uid}/`` and
+    # ``tmp/meeting-audio/{uid}/`` and never raises, because the deletion has
+    # already been decided: a storage error must not turn it into a 500.
+    meeting_report.purge_user_meeting_data(user_id)
     pending_id: str | None = None
     with db_session() as db:
         db.execute(delete(MeetingReportJob).where(MeetingReportJob.user_id == user_id))
