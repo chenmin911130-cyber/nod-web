@@ -2766,6 +2766,10 @@ class Pipeline:
         ok, snap = consume_llm(self.user_id, self.usage_session_id, inp, out)
         self.emit({"type": "quota", **snap})
         kind_q = "transcript" if mode == "translate" else "question"
+        if getattr(self, "_no_server_history", False):
+            # Native app asks (`store: false`): metered above, never written to
+            # server history; the app keeps the result on the device.
+            return
         if not internal:
             save_history(self.user_id, self.usage_session_id, kind_q, self._strip_nod_tag(t), qid)
         if mode == "translate":
@@ -4309,6 +4313,8 @@ class Session:
         elif mtype == "discard_history":
             self.discard_history(session_id=msg.get("id"))
         elif mtype == "ask":
+            if msg.get("store") is False:
+                self.pipeline._no_server_history = True
             files = msg.get("files")
             if not files:
                 files = take_attach_files(str(msg.get("attach_id") or ""))
@@ -8174,6 +8180,8 @@ class Session:
                 return
             self.emit({"type": "quota", **snap})
             allow_daily = True
+            # The native app keeps the report on the device.
+            self.pipeline._no_server_history = True
         if not self._ensure_usage(allow_daily):
             return
         body = llm_text

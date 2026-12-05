@@ -3,9 +3,11 @@
 // fails if this file and the server markdown drift apart.
 
 export const PRIVACY_POLICY = `
-Last updated: 2026-12-04
+Last updated: 2026-12-06
 
 ## English
+
+**NodPilot 2.0 iPhone app and Apple Watch app (build 154 and later).** Recordings stay on your iPhone and are never uploaded. Speech is transcribed on your iPhone (iOS 26 or later; earlier versions keep the recording without a transcript or report). Apple Watch recordings go straight from your Apple Watch to your iPhone through Apple's Watch connection, not through our servers. To write a report, or to answer a question you ask in Analyze, the app sends the meeting's text transcript (not audio) to our servers, which pass it to DeepSeek hosted on Ollama Cloud (DeepSeek's own API as a fallback); that processing is outside your region, so the text is a cross-border transfer for that purpose only. Our servers do not keep that transcript or the report: the answer goes back to the app and stays on your iPhone. Our servers keep your account details and usage records for the daily free minutes (recording length, an identifier for the recording and report counts, with no meeting content); deleting your account deletes them. Translation in the Translate tab runs on your iPhone. The rest of this policy describes the 1.0 app and the website.
 
 Nodpilot helps you follow a meeting, lecture, or Live Q&A and keep notes. This policy describes how the 1.0 app handles audio, text, and saved content.
 
@@ -51,6 +53,8 @@ It does not delete your Apple or Google account itself. Some records may remain:
 **Contact.** Email [{{CONTACT_EMAIL}}](mailto:{{CONTACT_EMAIL}}).
 
 ## 中文
+
+**NodPilot 2.0 iPhone 应用与 Apple Watch 应用（build 154 及以后）。** 录音只保存在你的 iPhone 上，不会上传。语音在 iPhone 本机转写（需要 iOS 26 或更高版本；更早的版本只保存录音，不生成转写和报告）。Apple Watch 上的录音通过 Apple 的手表连接直接传到你的 iPhone，不经过我们的服务器。生成报告，或回答你在「分析」里提出的问题时，应用会把会议的文字转写（不是音频）发送到我们的服务器，再交给托管在 Ollama Cloud 上的 DeepSeek（DeepSeek 官方接口作为备用）；处理地点不在你所在地区，因此文字会跨境传输，且只用于这一目的。我们的服务器不保存这些转写文字和报告：回答返回应用后保存在你的 iPhone 上。我们的服务器保留你的账户资料和每日免费时长的使用记录（录音时长、录音标识和报告次数，不含会议内容）；删除账户会一并删除。「翻译」页的翻译在 iPhone 本机完成。本政策其余部分说明 1.0 版本应用和网站。
 
 Nodpilot 帮你在会议、课堂或现场问答中跟上内容，并保存笔记。本政策说明 1.0 版本如何处理音频、文字和保存的内容。
 

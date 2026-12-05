@@ -143,6 +143,7 @@ def _ask_session(events):
     sess._pending_asks = []
     sess._ensure_consent = lambda: True
     sess._claim_busy = lambda: None  # stop right after the gate: the ask is queued
+    sess.pipeline = mock.Mock()
     return sess
 
 
@@ -188,3 +189,57 @@ def test_ask_without_usage_keeps_old_gate(meter_env, monkeypatch):
     sess._ensure_usage = gate
     sess.ask("[NOD_NOTES:meeting:zh]\nhi", None, "notes", think=False)
     gate.assert_called_once_with(False)
+
+
+def _record(native: bool):
+    from server.app import Pipeline
+
+    pipe = Pipeline.__new__(Pipeline)
+    pipe.emit = lambda e: None
+    pipe.user_id = "u1"
+    pipe.usage_session_id = "s1"
+    pipe._strip_nod_tag = lambda t: t
+    if native:
+        pipe._no_server_history = True
+    with (
+        mock.patch("server.meter.consume_llm", return_value=(True, {"ok": True})) as llm,
+        mock.patch("server.meter.save_history") as saved,
+    ):
+        pipe._record_usage("[NOD_NOTES:meeting:zh]\nT", '{"summary":"s"}', "notes", "q1", True)
+    return llm, saved
+
+
+def test_native_report_answer_is_not_saved_on_server_but_still_metered():
+    llm, saved = _record(native=True)
+    llm.assert_called_once()
+    saved.assert_not_called()
+
+
+def test_web_notes_answer_is_still_saved():
+    _, saved = _record(native=False)
+    saved.assert_called_once()
+    assert saved.call_args.args[2] == "notes"
+
+
+def test_native_ask_marks_the_socket(meter_env, monkeypatch):
+    _limit(monkeypatch, 5400)
+    _user(meter_env)
+    events: list[dict] = []
+    sess = _ask_session(events)
+    sess._ensure_usage = mock.Mock(return_value=True)
+    sess.ask("[NOD_NOTES:meeting:zh]\nhi", None, "notes", think=False,
+             usage={"record_id": "rec-9", "duration_s": 30, "tz": "UTC"})
+    assert sess.pipeline._no_server_history is True
+
+
+def test_store_false_on_ask_frame_disables_server_history():
+    from server.app import Session
+
+    sess = Session.__new__(Session)
+    sess.pipeline = mock.Mock()
+    sess.pipeline._no_server_history = False
+    sess.ask = mock.Mock()
+    with mock.patch("server.app.take_attach_files", return_value=None):
+        sess.dispatch({"type": "ask", "text": "q", "mode": "listen_ask", "store": False})
+    assert sess.pipeline._no_server_history is True
+    sess.ask.assert_called_once()
