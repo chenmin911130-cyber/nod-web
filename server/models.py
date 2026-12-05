@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import JSON, DateTime, ForeignKey, String, UniqueConstraint
+from sqlalchemy import JSON, DateTime, ForeignKey, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from server.db import Base, engine, utcnow
@@ -44,6 +44,32 @@ class MeetingReportJob(Base):
     next_retry_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class AppleRevokePending(Base):
+    """S-02: one Apple refresh token still waiting to be revoked.
+
+    Deliberately NOT a foreign key to ``users``: the row must outlive the soft
+    delete (and a restart) on its own, and it holds the original ciphertext so a
+    retry never needs the plaintext again. ``idem_key`` is the ciphertext hash,
+    so the same token can never be queued twice while two different tokens of
+    the same account keep two separate rows.
+    """
+
+    __tablename__ = "apple_revoke_pending"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    user_id: Mapped[str] = mapped_column(String(32), index=True)
+    idem_key: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    token_ct: Mapped[str] = mapped_column(Text)
+    attempts: Mapped[int] = mapped_column(default=0)
+    last_outcome: Mapped[str] = mapped_column(String(32), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    next_retry_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    # Claim ownership. A worker finalises only while it still holds this token, so
+    # a worker whose lease expired cannot delete or re-schedule the row another
+    # worker has since claimed.
+    lease_token: Mapped[str] = mapped_column(String(32), default="")
+
+
 def _ensure_tables() -> None:
     """Create this module's tables as soon as the models exist.
 
@@ -56,7 +82,11 @@ def _ensure_tables() -> None:
     the rest of the schema and creates this table too once the model is
     registered.
     """
-    Base.metadata.create_all(bind=engine, tables=[MeetingReportJob.__table__], checkfirst=True)
+    Base.metadata.create_all(
+        bind=engine,
+        tables=[MeetingReportJob.__table__, AppleRevokePending.__table__],
+        checkfirst=True,
+    )
 
 
 _ensure_tables()
