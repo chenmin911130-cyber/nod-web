@@ -8,6 +8,7 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 
 from server.db import Feedback, GlobalDay, HistoryItem, UsageDay, UsageSession, User, db_session, utcnow
+from server.models import MeetingReportJob
 from server.security import new_id
 from server.settings import (
     DAILY_STT_SECONDS,
@@ -401,6 +402,26 @@ def _bump(db, user_id: str, stt: float, inp: int, out: int, cost: float) -> None
     )
 
 
+def charge_meeting_duration(db, user_id: str, seconds: float) -> bool:
+    """Reserve daily seconds in the job transition's transaction."""
+    day = _day()
+    row = select(UsageDay.id).where(UsageDay.user_id == user_id, UsageDay.day == day)
+    _ensure_row(db, lambda: UsageDay(user_id=user_id, day=day),
+                lambda: db.scalar(row) is not None)
+    charge = update(UsageDay).where(UsageDay.user_id == user_id, UsageDay.day == day)
+    if not QUOTA_DISABLED:
+        charge = charge.where(UsageDay.stt_seconds + seconds <= DAILY_STT_SECONDS)
+    cost = _cost_stt(seconds)
+    if not db.execute(charge.values(stt_seconds=UsageDay.stt_seconds + seconds,
+                                    cost_usd=UsageDay.cost_usd + cost,
+                                    request_count=UsageDay.request_count + 1)).rowcount:
+        return False
+    _ensure_row(db, lambda: GlobalDay(day=day), lambda: db.get(GlobalDay, day) is not None)
+    db.execute(update(GlobalDay).where(GlobalDay.day == day).values(
+        stt_seconds=GlobalDay.stt_seconds + seconds, cost_usd=GlobalDay.cost_usd + cost))
+    return True
+
+
 def consume_stt(user_id: str, seconds: float, session_id: str | None) -> tuple[bool, dict]:
     snap = usage_snapshot(user_id)
     if not snap.get("ok"):
@@ -754,6 +775,7 @@ def delete_user_data(user_id: str) -> None:
 
     delete_prefix(f"users/{user_id}/")
     with db_session() as db:
+        db.execute(delete(MeetingReportJob).where(MeetingReportJob.user_id == user_id))
         db.execute(delete(HistoryItem).where(HistoryItem.user_id == user_id))
         db.execute(delete(UsageSession).where(UsageSession.user_id == user_id))
         db.execute(delete(UsageDay).where(UsageDay.user_id == user_id))

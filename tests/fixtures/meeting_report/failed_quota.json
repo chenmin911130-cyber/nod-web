@@ -1,0 +1,12 @@
+{
+  "jobId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "partSize": 5242880,
+  "ackedParts": [
+    0
+  ],
+  "state": "failed",
+  "error": {
+    "reason": "quota",
+    "retryable": false
+  }
+}

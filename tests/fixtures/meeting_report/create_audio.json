@@ -1,0 +1,8 @@
+{
+  "sessionId": "synthetic-session",
+  "startedAt": "2026-01-02T03:04:05Z",
+  "durationS": 60,
+  "langHint": "zh",
+  "source": "audio",
+  "deviceTranscript": []
+}
