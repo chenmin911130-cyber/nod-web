@@ -144,17 +144,17 @@ export default function AccountPage() {
             Free public testing · no subscription
             {me.quota_disabled || u.quota_disabled
               ? ' · Testing: transcription, generation, and daily caps are not enforced unless an admin sets a monthly time cap.'
-              : ` · ${fmtHours(u.daily_stt_limit || 2 * 3600)} of live transcription each day. Listening pauses when the daily cap is reached.`}
+              : ` · ${fmtHours(u.daily_stt_limit || 90 * 60)} of live transcription each day. Listening pauses when the daily cap is reached.`}
           </p>
           <div className="quota-grid">
             <div className="quota-card">
               <span>Listening left today</span>
-              <b>{fmtHours(Math.max(0, (u.daily_stt_limit || 2 * 3600) - (u.daily_stt_seconds || 0)))}</b>
+              <b>{fmtHours(Math.max(0, (u.daily_stt_limit || 90 * 60) - (u.daily_stt_seconds || 0)))}</b>
               <span>
-                {fmtHours(u.daily_stt_seconds || 0)} / {fmtHours(u.daily_stt_limit || 2 * 3600)} today
+                {fmtHours(u.daily_stt_seconds || 0)} / {fmtHours(u.daily_stt_limit || 90 * 60)} today
               </span>
               <div className="bar">
-                <i style={{ width: `${pct(u.daily_stt_seconds || 0, u.daily_stt_limit || 2 * 3600)}%` }} />
+                <i style={{ width: `${pct(u.daily_stt_seconds || 0, u.daily_stt_limit || 90 * 60)}%` }} />
               </div>
             </div>
             <div className="quota-card">

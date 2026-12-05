@@ -300,8 +300,11 @@ class TranscriptKeepTests(unittest.TestCase):
 
 
 class QuotaSettingsTests(unittest.TestCase):
-    def test_daily_stt_default_is_two_hours(self):
-        self.assertGreaterEqual(DAILY_STT_SECONDS, 2 * 3600)
+    def test_daily_stt_default_is_ninety_minutes(self):
+        import os
+
+        if not os.environ.get("DAILY_STT_SECONDS"):
+            self.assertEqual(DAILY_STT_SECONDS, 90 * 60)
 
     def test_record_uses_the_same_max_as_listen(self):
         from server.settings import LISTEN_MAX_SECONDS

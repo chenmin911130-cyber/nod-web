@@ -4044,7 +4044,9 @@ class Session:
         self.emit({"type": "error", "text": _quota_copy(snap)})
         self.emit({"type": "status", "text": _quota_copy(snap)})
 
-    def _ensure_usage(self) -> bool:
+    def _ensure_usage(self, allow_daily: bool = False) -> bool:
+        """`allow_daily`: this request belongs to a recording already charged by
+        `charge_recording`, so the used-up daily minutes must not block it."""
         if getattr(self, "_closed", False):
             return False
         if not self.user_id:
@@ -4053,15 +4055,16 @@ class Session:
             return False
         from server.meter import open_usage_session, usage_snapshot
 
+        tz = getattr(self, "_client_tz", None)
         if self.usage_session_id:
-            snap = usage_snapshot(self.user_id)
+            snap = usage_snapshot(self.user_id, tz, allow_daily)
             self.emit({"type": "quota", **snap})
             if not snap.get("ok"):
                 self._quota_block(snap)
                 return False
             return True
         scene = str((self.cfg.get("stt") or {}).get("listen_scene") or "")
-        sid, snap = open_usage_session(self.user_id, self._workspace, scene)
+        sid, snap = open_usage_session(self.user_id, self._workspace, scene, tz, allow_daily)
         self.emit({"type": "quota", **snap})
         if not sid:
             self._quota_block(snap)
@@ -4324,6 +4327,7 @@ class Session:
                 think=sent_think if isinstance(sent_think, bool) else None,
                 retry_of=str(msg.get("retry_of") or ""),
                 submit_id=str(msg.get("submit_id") or ""),
+                usage=msg.get("usage") if isinstance(msg.get("usage"), dict) else None,
             )
         elif mtype == "set_workspace":
             self.set_workspace(msg.get("mode") or "interview", msg.get("scene"), msg.get("speakers_expected"))
@@ -8122,6 +8126,7 @@ class Session:
         think: bool | None = None,
         submit_id: str = "",
         retry_of: str = "",
+        usage: dict | None = None,
     ) -> None:
         # #182: snapshot the session's Think value once, at submit. An explicit
         # `think` — the value the client froze at the moment the user submitted, or
@@ -8147,7 +8152,29 @@ class Session:
             display = display or llm_text
         if files and mode == "ask":
             mode = "file_ask"
-        if not self._ensure_usage():
+        allow_daily = False
+        if usage and mode == "notes" and self.user_id:
+            # Native report ask: charge this recording's duration against the free
+            # daily minutes (on-device STT means no server listen time is metered).
+            if not self._ensure_consent():
+                return
+            tz = str(usage.get("tz") or "").strip()[:64]
+            if tz:
+                self._client_tz = tz
+            from server.meter import charge_recording
+
+            ok, snap = charge_recording(
+                self.user_id,
+                str(usage.get("record_id") or ""),
+                usage.get("duration_s") or 0,
+                getattr(self, "_client_tz", None),
+            )
+            if not ok:
+                self._quota_block(snap)
+                return
+            self.emit({"type": "quota", **snap})
+            allow_daily = True
+        if not self._ensure_usage(allow_daily):
             return
         body = llm_text
         if body.startswith(("[NOD_TRANSLATE", "[NOD_CATCH", "[NOD_ASK", "[NOD_NOTES")):

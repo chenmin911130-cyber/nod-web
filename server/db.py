@@ -165,6 +165,23 @@ class UsageDay(Base):
     request_count: Mapped[int] = mapped_column(Integer, default=0)
 
 
+class RecordingCharge(Base):
+    """One row per native recording already charged against the daily quota.
+
+    Keyed by (user_id, record_id) so a retried report never charges twice.
+    """
+
+    __tablename__ = "recording_charges"
+    __table_args__ = (UniqueConstraint("user_id", "record_id", name="uq_user_record_charge"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[str] = mapped_column(String(32), index=True)
+    record_id: Mapped[str] = mapped_column(String(64))
+    day: Mapped[str] = mapped_column(String(10))
+    seconds: Mapped[float] = mapped_column(Float, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class GlobalDay(Base):
     __tablename__ = "global_days"
 

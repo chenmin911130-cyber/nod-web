@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 
-from server.db import Feedback, GlobalDay, HistoryItem, UsageDay, UsageSession, User, db_session, utcnow
+from server.db import Feedback, GlobalDay, HistoryItem, RecordingCharge, UsageDay, UsageSession, User, db_session, utcnow
 from server.security import new_id
 from server.settings import (
     DAILY_STT_SECONDS,
@@ -21,8 +21,23 @@ from server.settings import (
 )
 
 
-def _day() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%d")
+def _zone(tz: str | None):
+    """The client's IANA zone (``Pacific/Auckland``), or UTC when absent/invalid."""
+    name = (tz or "").strip()
+    if not name or len(name) > 64:
+        return timezone.utc
+    try:
+        from zoneinfo import ZoneInfo
+
+        return ZoneInfo(name)
+    except Exception:
+        return timezone.utc
+
+
+def _day(tz: str | None = None) -> str:
+    """Quota day key. Native clients send their zone so the free daily minutes
+    reset at the user's local midnight; everything else stays on UTC."""
+    return datetime.now(_zone(tz)).strftime("%Y-%m-%d")
 
 
 def _dump_sources(sources: dict | None) -> str:
@@ -94,7 +109,10 @@ def _cost_llm(inp: int, out: int) -> float:
     return (inp / 1000.0) * LLM_USD_PER_1K_IN + (out / 1000.0) * LLM_USD_PER_1K_OUT
 
 
-def usage_snapshot(user_id: str) -> dict:
+def usage_snapshot(user_id: str, tz: str | None = None, ignore_daily_stt: bool = False) -> dict:
+    """`ignore_daily_stt` lets an already-charged recording's report through when the
+    daily minutes are used up; every other limit still applies."""
+    day = _day(tz)
     with db_session() as db:
         user = db.get(User, user_id)
         if user is None:
@@ -144,7 +162,7 @@ def usage_snapshot(user_id: str) -> dict:
             ).scalar()
             or 0
         )
-        day_row = db.execute(select(UsageDay).where(UsageDay.user_id == user_id, UsageDay.day == _day())).scalar_one_or_none()
+        day_row = db.execute(select(UsageDay).where(UsageDay.user_id == user_id, UsageDay.day == day)).scalar_one_or_none()
         glob = db.get(GlobalDay, _day())
         tokens = int(inp) + int(out)
         daily_cost = float(day_row.cost_usd) if day_row else 0.0
@@ -157,7 +175,7 @@ def usage_snapshot(user_id: str) -> dict:
         if cap is not None and float(stt) >= cap:
             ok, reason = False, "stt"
         if not QUOTA_DISABLED:
-            if ok and daily_stt_limit is not None and daily_stt >= daily_stt_limit:
+            if ok and daily_stt_limit is not None and not ignore_daily_stt and daily_stt >= daily_stt_limit:
                 ok, reason = False, "daily_stt"
             if ok and tokens >= plan["llm_tokens"]:
                 ok, reason = False, "llm"
@@ -196,15 +214,17 @@ def has_recording_consent(user_id: str) -> bool:
         return bool(user and user.recording_consent_at and user.deleted_at is None)
 
 
-def can_start_session(user_id: str) -> tuple[bool, dict]:
-    snap = usage_snapshot(user_id)
+def can_start_session(user_id: str, tz: str | None = None, ignore_daily_stt: bool = False) -> tuple[bool, dict]:
+    snap = usage_snapshot(user_id, tz, ignore_daily_stt)
     return bool(snap.get("ok")), snap
 
 
-def open_usage_session(user_id: str, mode: str, scene: str = "") -> tuple[str | None, dict]:
+def open_usage_session(
+    user_id: str, mode: str, scene: str = "", tz: str | None = None, ignore_daily_stt: bool = False
+) -> tuple[str | None, dict]:
     from server.history_fmt import normalize_scene, scene_label
 
-    ok, snap = can_start_session(user_id)
+    ok, snap = can_start_session(user_id, tz, ignore_daily_stt)
     if not ok:
         return None, snap
     sid = new_id()
@@ -220,7 +240,7 @@ def open_usage_session(user_id: str, mode: str, scene: str = "") -> tuple[str | 
                 kept=False,
             )
         )
-    snap = usage_snapshot(user_id)
+    snap = usage_snapshot(user_id, tz, ignore_daily_stt)
     snap["session_id"] = sid
     return sid, snap
 
@@ -399,6 +419,63 @@ def _bump(db, user_id: str, stt: float, inp: int, out: int, cost: float) -> None
             cost_usd=GlobalDay.cost_usd + cost,
         )
     )
+
+
+# A single recording can never be charged more than this (matches the 8 h audio cap).
+MAX_RECORDING_CHARGE_SECONDS = 8 * 3600
+
+
+def charge_recording(user_id: str, record_id: str, seconds: float, tz: str | None = None) -> tuple[bool, dict]:
+    """Charge one native (on-device transcribed) recording against today's free minutes.
+
+    Called when the app asks for that recording's report, which is the server-side
+    cost. Idempotent per (user_id, record_id): a retry of an already-charged report is
+    allowed and never charges again. A new recording is refused only when today's
+    minutes are already used up; otherwise it is charged up to the remaining minutes
+    (the report for a recording that crosses the limit still gets written).
+    """
+    record_id = (record_id or "").strip()[:64]
+    try:
+        seconds = float(seconds)
+    except (TypeError, ValueError):
+        seconds = 0.0
+    if seconds != seconds or seconds < 0:  # NaN / negative
+        seconds = 0.0
+    seconds = min(seconds, float(MAX_RECORDING_CHARGE_SECONDS))
+    day = _day(tz)
+    if not record_id:
+        return True, usage_snapshot(user_id, tz)
+    with db_session() as db:
+        already = db.execute(
+            select(RecordingCharge.id).where(
+                RecordingCharge.user_id == user_id, RecordingCharge.record_id == record_id
+            )
+        ).scalar_one_or_none()
+    if already is not None:
+        return True, usage_snapshot(user_id, tz)
+    snap = usage_snapshot(user_id, tz)
+    if QUOTA_DISABLED:
+        return True, snap
+    used = float(snap.get("daily_stt_seconds") or 0)
+    limit = float(DAILY_STT_SECONDS)
+    if used >= limit:
+        return False, {**snap, "ok": False, "reason": "daily_stt"}
+    charge = min(seconds, limit - used)
+    try:
+        with db_session() as db:
+            db.add(RecordingCharge(user_id=user_id, record_id=record_id, day=day, seconds=charge))
+            db.flush()
+            row = select(UsageDay.id).where(UsageDay.user_id == user_id, UsageDay.day == day)
+            _ensure_row(db, lambda: UsageDay(user_id=user_id, day=day), lambda: db.scalar(row) is not None)
+            db.execute(
+                update(UsageDay)
+                .where(UsageDay.user_id == user_id, UsageDay.day == day)
+                .values(stt_seconds=UsageDay.stt_seconds + charge)
+            )
+    except IntegrityError:
+        # A concurrent ask for the same recording won the insert: already charged.
+        pass
+    return True, usage_snapshot(user_id, tz)
 
 
 def consume_stt(user_id: str, seconds: float, session_id: str | None) -> tuple[bool, dict]:
@@ -757,6 +834,7 @@ def delete_user_data(user_id: str) -> None:
         db.execute(delete(HistoryItem).where(HistoryItem.user_id == user_id))
         db.execute(delete(UsageSession).where(UsageSession.user_id == user_id))
         db.execute(delete(UsageDay).where(UsageDay.user_id == user_id))
+        db.execute(delete(RecordingCharge).where(RecordingCharge.user_id == user_id))
         user = db.get(User, user_id)
         if user:
             user.deleted_at = utcnow()
