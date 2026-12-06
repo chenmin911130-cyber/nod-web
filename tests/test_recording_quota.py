@@ -412,3 +412,31 @@ def test_missing_declaration_does_not_move_the_anchored_zone(meter_env, monkeypa
     assert resolve_quota_zone(uid, "") == "Pacific/Auckland"
     with meter_env() as db:
         assert db.get(QuotaZone, uid).tz == "Pacific/Auckland"
+
+
+def test_fractional_used_still_lets_the_crossing_recording_through(meter_env, monkeypatch):
+    """R1-1: the cap is applied to the stored value, not the rounded snapshot.
+
+    Server listen metering writes fractional seconds, so the day can hold 1000.004 s
+    while the snapshot reports 1000.0. Charging the remainder from the rounded figure
+    used to push the total past the limit and refuse a recording that belongs in the
+    "crosses the limit, charged up to the cap" case.
+    """
+    from server.meter import _day, charge_recording
+
+    _limit(monkeypatch, 5400)
+    uid = _user(meter_env)
+    with meter_env() as db:
+        db.add(UsageDay(user_id=uid, day=_day("UTC"), stt_seconds=1000.004))
+    ok, snap = charge_recording(uid, "rec-cross", 5000, "UTC")
+    assert ok, "the recording that crosses the limit still gets its report"
+    with meter_env() as db:
+        usage = db.query(UsageDay).filter_by(user_id=uid).one()
+        charged = db.query(RecordingCharge).filter_by(record_id="rec-cross").one()
+    assert usage.stt_seconds == pytest.approx(5400.0)
+    assert charged.seconds == pytest.approx(4399.996)
+    assert snap["daily_stt_seconds"] == pytest.approx(5400.0)
+    # The day is full afterwards, and the refusal leaves no charge row behind.
+    assert not charge_recording(uid, "rec-after", 60, "UTC")[0]
+    with meter_env() as db:
+        assert db.query(RecordingCharge).filter_by(record_id="rec-after").count() == 0

@@ -4,7 +4,7 @@ import json
 
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import case, delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 
 from server.db import Feedback, GlobalDay, HistoryItem, QuotaZone, RecordingCharge, UsageDay, UsageSession, User, db_session, utcnow
@@ -534,38 +534,58 @@ def charge_recording(user_id: str, record_id: str, seconds: float, tz: str | Non
     other = usage_snapshot(user_id, zone, ignore_daily_stt=True)
     if not other.get("ok"):
         return False, other
-    used = float(other.get("daily_stt_seconds") or 0)
+    # R1-1: the cap is applied by the UPDATE below against the stored value, not
+    # against the rounded figure the snapshot reports — 1000.004 s used must still
+    # let the recording that crosses the limit through, charged to exactly 5400.
     limit = float(DAILY_STT_SECONDS)
-    if used >= limit:
-        return False, {**other, "ok": False, "reason": "daily_stt"}
-    charge = min(seconds, limit - used)
     utc_day = _day()
     try:
         with db_session() as db:
-            db.add(RecordingCharge(user_id=user_id, record_id=record_id, day=day, seconds=charge))
-            db.flush()
             row = select(UsageDay.id).where(UsageDay.user_id == user_id, UsageDay.day == day)
             _ensure_row(db, lambda: UsageDay(user_id=user_id, day=day), lambda: db.scalar(row) is not None)
-            # F4: the cap is enforced by the UPDATE itself, so two asks that both read
-            # a stale `used` can never add up past the limit.
+            # The row is inserted (seconds so far 0) before the decrement so the unique
+            # constraint still arbitrates a concurrent ask for the same recording; the
+            # seconds it carries are corrected below to what was actually charged.
+            charge = RecordingCharge(user_id=user_id, record_id=record_id, day=day, seconds=0.0)
+            db.add(charge)
+            db.flush()
+            before = float(
+                db.scalar(select(UsageDay.stt_seconds).where(UsageDay.user_id == user_id, UsageDay.day == day))
+                or 0.0
+            )
+            # F4 + R1-1: one statement enforces the cap (`stt_seconds < limit`) and
+            # computes the capped total in SQL, so neither a stale read nor a
+            # fractional remainder can overshoot or spuriously refuse.
             taken = db.execute(
                 update(UsageDay)
                 .where(
                     UsageDay.user_id == user_id,
                     UsageDay.day == day,
-                    UsageDay.stt_seconds + charge <= limit,
+                    UsageDay.stt_seconds < limit,
                 )
-                .values(stt_seconds=UsageDay.stt_seconds + charge)
+                .values(
+                    stt_seconds=case(
+                        (
+                            UsageDay.stt_seconds + seconds <= limit,
+                            UsageDay.stt_seconds + seconds,
+                        ),
+                        else_=limit,
+                    )
+                )
+                .returning(UsageDay.stt_seconds)
             )
-            if taken.rowcount == 0:
+            total = taken.scalar_one_or_none()
+            if total is None:
                 raise _ChargeRefused
+            charged = min(seconds, max(0.0, float(total) - before))
+            charge.seconds = charged
             # The operator view counts App recordings too (UTC day, like every other
             # GlobalDay counter).
             _ensure_row(db, lambda: GlobalDay(day=utc_day), lambda: db.get(GlobalDay, utc_day) is not None)
             db.execute(
                 update(GlobalDay)
                 .where(GlobalDay.day == utc_day)
-                .values(stt_seconds=GlobalDay.stt_seconds + charge)
+                .values(stt_seconds=GlobalDay.stt_seconds + charged)
             )
     except IntegrityError:
         # A concurrent ask for the same recording won the insert: already charged.
