@@ -31,14 +31,14 @@ def _limit(monkeypatch, seconds):
     monkeypatch.setattr("server.meter.QUOTA_DISABLED", False)
 
 
-def test_default_daily_limit_is_ninety_minutes(monkeypatch):
+def test_default_daily_limit_is_one_hundred_twenty_minutes(monkeypatch):
     import importlib
 
     import server.settings as settings
 
     monkeypatch.delenv("DAILY_STT_SECONDS", raising=False)
     try:
-        assert importlib.reload(settings).DAILY_STT_SECONDS == 90 * 60
+        assert importlib.reload(settings).DAILY_STT_SECONDS == 120 * 60
     finally:
         importlib.reload(settings)
 

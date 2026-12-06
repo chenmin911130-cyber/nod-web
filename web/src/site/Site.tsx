@@ -1,16 +1,16 @@
 import { lazy, Suspense } from 'react'
+import '../landing/Landing.css'
 import { sitePathFromLocation, wantsNativeReturn } from '../native'
 import { localeFromSitePath } from '../siteLocale'
 import Landing from '../landing/Landing'
 import AdminPage from './Admin'
 import { ConsentPage, PrivacyPage, SupportPage, TermsPage } from './Legal'
-import '../landing/Landing.css'
 
 const ClerkChrome = lazy(() => import('./ClerkAuth').then((m) => ({ default: m.ClerkChrome })))
 const NativeGoogleHopPage = lazy(() => import('./ClerkAuth').then((m) => ({ default: m.NativeGoogleHopPage })))
 const SSOCallbackPage = lazy(() => import('./ClerkAuth').then((m) => ({ default: m.SSOCallbackPage })))
 
-const BLANK_HOP = <div style={{ minHeight: '100dvh', background: '#0b0b0c' }} />
+const BLANK_HOP = <div style={{ minHeight: '100dvh', background: '#0a0a0c' }} />
 
 export default function Site({ clerkEnabled = false }: { clerkEnabled?: boolean }) {
   const path = sitePathFromLocation()

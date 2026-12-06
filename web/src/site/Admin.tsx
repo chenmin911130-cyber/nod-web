@@ -556,7 +556,7 @@ export default function AdminPage() {
               <div>
                 <h1>Recording usage</h1>
                 <p className="sub">
-                  Native recordings charged against the 90 free minutes. Days are the accounts' own quota days.
+                  Native recordings charged against the 120 free minutes. Days are the accounts' own quota days.
                   No audio, transcript or report content is shown here.
                 </p>
               </div>

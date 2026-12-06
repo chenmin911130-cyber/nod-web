@@ -37,11 +37,11 @@ async function boot() {
         signUpFallbackRedirectUrl={CLERK_SIGN_UP_URL}
         appearance={{
           variables: {
-            colorPrimary: '#00d2ff',
-            colorBackground: '#080b10',
-            colorText: '#f4f8fc',
-            colorInputBackground: '#05070a',
-            colorInputText: '#eff8ff',
+            colorPrimary: '#e3b77b',
+            colorBackground: '#0a0a0c',
+            colorText: '#f3f1ec',
+            colorInputBackground: '#141417',
+            colorInputText: '#f3f1ec',
             borderRadius: '12px',
           },
           layout: {
