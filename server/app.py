@@ -26,7 +26,7 @@ from urllib.parse import urlencode
 import httpx
 from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from openai import OpenAI
 from starlette.concurrency import run_in_threadpool
@@ -9277,17 +9277,20 @@ if WEB_DIST.exists():
 
     @app.get("/app")
     def workspace_home():
-        page = WEB_DIST / "app.html"
-        return _html_page("app.html") if page.exists() else _html_page("index.html")
+        return RedirectResponse(url="/", status_code=302)
 
     WEB_DIST_REAL = WEB_DIST.resolve()
 
     @app.get("/{full_path:path}")
-    def spa(full_path: str):
+    def spa(full_path: str, request: Request):
         kind = spa_kind(full_path)
+        clean = (full_path or "").strip("/")
         if kind == "app":
-            page = WEB_DIST / "app.html"
-            return _html_page("app.html") if page.exists() else _html_page("index.html")
+            return RedirectResponse(url="/", status_code=302)
+        if clean in {"signup", "account", "forgot", "reset"}:
+            return RedirectResponse(url="/", status_code=302)
+        if clean == "login" and request.query_params.get("native_return") != "1":
+            return RedirectResponse(url="/", status_code=302)
         if kind == "api":
             return _not_found_json()
         # ASGI servers pass the unquoted path through without collapsing dot

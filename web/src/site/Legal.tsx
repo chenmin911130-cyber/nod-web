@@ -40,9 +40,8 @@ function Shell({
             {PRODUCT_NAME}
           </a>
           <div className="header-actions">
-            <a className="button button-cyan header-cta" href="/signup">
-              Get started
-            </a>
+            <a href="/support">Support</a>
+            <a href="/privacy">Privacy</a>
           </div>
         </div>
       </header>
@@ -144,13 +143,6 @@ export function ConsentPage() {
       <p>
         Confirming the in-app prompt before the microphone turns on is your recorded consent for that processing.
       </p>
-      <a
-        className="button button-primary"
-        href="/signup"
-        onClick={() => track('cta_hero_start', { place: 'consent' })}
-      >
-        Continue to signup
-      </a>
     </Shell>
   )
 }

@@ -98,32 +98,29 @@ def send_reset_email(to: str, token: str) -> bool:
 
 def send_otp_email(to: str, code: str) -> bool:
     text = (
-        f"Your Nodpilot sign-in code is {code}.\n\n"
-        "It expires in 10 minutes. If you did not ask for it, ignore this email."
+        f"Your NodPilot sign-in code is {code}.\n\n"
+        "Enter this code in the NodPilot app. It expires in 10 minutes. "
+        "If you did not ask for it, ignore this email."
     )
     html = (
-        f"<p>Your Nodpilot sign-in code is <strong>{html_escape.escape(code)}</strong>.</p>"
-        "<p>It expires in 10 minutes. If you did not ask for it, ignore this email.</p>"
+        f"<p>Your NodPilot sign-in code is <strong>{html_escape.escape(code)}</strong>.</p>"
+        "<p>Enter this code in the NodPilot app. It expires in 10 minutes. "
+        "If you did not ask for it, ignore this email.</p>"
     )
-    sent = send_mail(to, "Your Nodpilot sign-in code", html, text)
+    sent = send_mail(to, "Your NodPilot sign-in code", html, text)
     if not sent:
         log.info("sign-in code email was not sent for %s", to)
     return sent
 
 
 def send_otp_no_account_email(to: str) -> bool:
-    signup = f"{PUBLIC_URL.rstrip('/')}/signup"
     text = (
-        "This email does not have a Nodpilot account yet.\n\n"
-        f"Create one at {signup}\n\n"
-        "In the Nodpilot app, switch to “Need an account?” to register with email."
+        "Please sign in or create your account directly in the NodPilot iPhone app.\n"
     )
     html = (
-        "<p>This email does not have a Nodpilot account yet.</p>"
-        f"<p><a href='{html_escape.escape(signup)}'>Create an account at nodpilot.com</a></p>"
-        "<p>In the Nodpilot app, switch to “Need an account?” to register with email.</p>"
+        "<p>Please sign in or create your account directly in the NodPilot iPhone app.</p>"
     )
-    sent = send_mail(to, "No Nodpilot account for this email", html, text)
+    sent = send_mail(to, "Sign in with the NodPilot app", html, text)
     if not sent:
         log.info("no-account email was not sent for %s", to)
     return sent

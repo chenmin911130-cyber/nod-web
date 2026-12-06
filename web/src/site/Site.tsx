@@ -1,37 +1,38 @@
 import { lazy, Suspense } from 'react'
-import { sitePathFromLocation } from '../native'
+import { sitePathFromLocation, wantsNativeReturn } from '../native'
 import { localeFromSitePath } from '../siteLocale'
 import Landing from '../landing/Landing'
 import AdminPage from './Admin'
-import AccountPage from './Account'
-import { ForgotPage, LoginPage, ResetPage, SignupPage } from './AuthPages'
 import { ConsentPage, PrivacyPage, SupportPage, TermsPage } from './Legal'
 import '../landing/Landing.css'
 
 const ClerkChrome = lazy(() => import('./ClerkAuth').then((m) => ({ default: m.ClerkChrome })))
+const NativeGoogleHopPage = lazy(() => import('./ClerkAuth').then((m) => ({ default: m.NativeGoogleHopPage })))
 const SSOCallbackPage = lazy(() => import('./ClerkAuth').then((m) => ({ default: m.SSOCallbackPage })))
+
+const BLANK_HOP = <div style={{ minHeight: '100dvh', background: '#0b0b0c' }} />
 
 export default function Site({ clerkEnabled = false }: { clerkEnabled?: boolean }) {
   const path = sitePathFromLocation()
+  const isNativeGoogleHop = (path === '/login' && wantsNativeReturn()) || path === '/sso-callback'
+
   const page =
-    path === '/login' ? (
-      <LoginPage clerkEnabled={clerkEnabled} />
-    ) : path === '/signup' ? (
-      <SignupPage clerkEnabled={clerkEnabled} />
+    path === '/login' && wantsNativeReturn() ? (
+      clerkEnabled ? (
+        <Suspense fallback={BLANK_HOP}>
+          <NativeGoogleHopPage />
+        </Suspense>
+      ) : (
+        BLANK_HOP
+      )
     ) : path === '/sso-callback' ? (
       clerkEnabled ? (
-        <Suspense fallback={<div className="nod-site-page" />}>
+        <Suspense fallback={BLANK_HOP}>
           <SSOCallbackPage />
         </Suspense>
       ) : (
-        <LoginPage />
+        BLANK_HOP
       )
-    ) : path === '/forgot' ? (
-      <ForgotPage />
-    ) : path === '/reset' ? (
-      <ResetPage />
-    ) : path === '/account' ? (
-      <AccountPage />
     ) : path === '/privacy' ? (
       <PrivacyPage />
     ) : path === '/support' ? (
@@ -43,10 +44,10 @@ export default function Site({ clerkEnabled = false }: { clerkEnabled?: boolean 
     ) : path === '/admin' ? (
       <AdminPage />
     ) : (
-      <Landing locale={localeFromSitePath(path)} clerkEnabled={clerkEnabled} />
+      <Landing locale={localeFromSitePath(path)} />
     )
 
-  if (!clerkEnabled) return page
+  if (!clerkEnabled || !isNativeGoogleHop) return page
   return (
     <>
       <Suspense fallback={null}>

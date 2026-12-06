@@ -79,20 +79,20 @@ class OtpApiTests(unittest.TestCase):
         self.assertTrue(body["user"]["consent"])
         self.assertEqual(body["user"]["sign_in"], "email")
 
-    def test_login_unknown_email_does_not_send_or_leak(self):
-        from server.db import EmailOtp, db_session
-
+    def test_login_unknown_email_sends_otp_and_creates_account_in_app(self):
         email = _email()
         req = self.client.post("/api/auth/otp/request", json={"email": email, "intent": "login"})
         self.assertEqual(req.status_code, 200, req.text)
         self.assertEqual(req.json()["message"], "Check your email for a 6-digit code. It expires in 10 minutes.")
-        self.assertEqual(self.sent, [])
-        self.assertEqual(self.no_account, [email])
-        with db_session() as db:
-            rows = db.query(EmailOtp).filter(EmailOtp.email == email).count()
-        self.assertEqual(rows, 0)
-        verify = self.client.post("/api/auth/otp/verify", json={"email": email, "code": "123456", "intent": "login"})
-        self.assertEqual(verify.status_code, 401)
+        self.assertEqual(len(self.sent), 1)
+        self.assertEqual(self.no_account, [])
+        code = self.sent[0][1]
+        verify = self.client.post("/api/auth/otp/verify", json={"email": email, "code": code, "intent": "login"})
+        self.assertEqual(verify.status_code, 200, verify.text)
+        body = verify.json()
+        self.assertTrue(body["ok"])
+        self.assertTrue(body["created"])
+        self.assertEqual(body["user"]["email"], email)
 
     def test_resend_reuses_same_code(self):
         email = _email()
@@ -271,6 +271,15 @@ class OtpApiTests(unittest.TestCase):
         self.assertIn("/consent", text)
         self.assertNotIn("/login", text)
         self.assertNotIn("/signup", text)
+
+    def test_web_app_routes_closed_while_native_google_hop_and_legal_stay_open(self):
+        for closed in ("/app", "/app/foo", "/signup", "/account", "/forgot", "/reset", "/login"):
+            res = self.client.get(closed, follow_redirects=False)
+            self.assertEqual(res.status_code, 302, f"{closed} should redirect to /")
+            self.assertEqual(res.headers.get("location"), "/")
+        for open_path in ("/", "/zh", "/privacy", "/support", "/terms", "/login?native_return=1", "/sso-callback"):
+            res = self.client.get(open_path, follow_redirects=False)
+            self.assertEqual(res.status_code, 200, f"{open_path} should stay 200")
 
 
 class PublicUserSignInTests(unittest.TestCase):
