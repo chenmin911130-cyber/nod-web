@@ -4048,14 +4048,16 @@ class Session:
         self.emit({"type": "error", "text": _quota_copy(snap)})
         self.emit({"type": "status", "text": _quota_copy(snap)})
 
-    def _ensure_usage(self, allow_daily: bool = False) -> bool:
+    def _ensure_usage(self, allow_daily: bool = False, require_consent: bool = True) -> bool:
         """`allow_daily`: this request belongs to a recording already charged by
-        `charge_recording`, so the used-up daily minutes must not block it."""
+        `charge_recording`, so the used-up daily minutes must not block it.
+        `require_consent`: cloud audio listening/upload requires recording consent;
+        text-only report and Q&A asks (iOS 26 local-only) do not upload audio."""
         if getattr(self, "_closed", False):
             return False
         if not self.user_id:
             return True
-        if not self._ensure_consent():
+        if require_consent and not self._ensure_consent():
             return False
         from server.meter import open_usage_session, usage_snapshot
 
@@ -8176,8 +8178,7 @@ class Session:
         if usage and mode == "notes" and self.user_id:
             # Native report ask: charge this recording's duration against the free
             # daily minutes (on-device STT means no server listen time is metered).
-            if not self._ensure_consent():
-                return
+            # No audio is uploaded, so cloud-audio recording consent is not required.
             tz = str(usage.get("tz") or "").strip()[:64]
             if tz:
                 self._client_tz = tz
@@ -8196,7 +8197,7 @@ class Session:
             allow_daily = True
             # The native app keeps the report on the device.
             self.pipeline._no_server_history = True
-        if not self._ensure_usage(allow_daily):
+        if not self._ensure_usage(allow_daily, require_consent=False):
             return
         if mode == "ask" and self._workspace == "interview":
             # A manual submit takes priority over the auto completeness gate and

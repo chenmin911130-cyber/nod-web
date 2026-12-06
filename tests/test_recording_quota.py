@@ -156,7 +156,7 @@ def test_notes_ask_with_usage_charges_and_passes_gate(meter_env, monkeypatch):
     sess._ensure_usage = gate
     usage = {"record_id": "rec-1", "duration_s": 600, "tz": "Pacific/Auckland"}
     sess.ask("[NOD_NOTES:meeting:zh]\nhi", None, "notes", think=False, usage=usage)
-    gate.assert_called_once_with(True)
+    gate.assert_called_once_with(True, require_consent=False)
     assert sess._client_tz == "Pacific/Auckland"
     quota = [e for e in events if e["type"] == "quota"]
     assert quota and quota[-1]["daily_stt_seconds"] == 600
@@ -188,7 +188,7 @@ def test_ask_without_usage_keeps_old_gate(meter_env, monkeypatch):
     gate = mock.Mock(return_value=True)
     sess._ensure_usage = gate
     sess.ask("[NOD_NOTES:meeting:zh]\nhi", None, "notes", think=False)
-    gate.assert_called_once_with(False)
+    gate.assert_called_once_with(False, require_consent=False)
 
 
 def _record(native: bool):
@@ -308,7 +308,7 @@ def test_ask_mode_native_notes_still_charges(meter_env, monkeypatch):
         think=False,
         usage={"record_id": "rec-ask", "duration_s": 600, "tz": "UTC"},
     )
-    gate.assert_called_once_with(True)
+    gate.assert_called_once_with(True, require_consent=False)
     with meter_env() as db:
         assert db.query(RecordingCharge).count() == 1
     quota = [e for e in events if e["type"] == "quota"]
@@ -440,3 +440,52 @@ def test_fractional_used_still_lets_the_crossing_recording_through(meter_env, mo
     assert not charge_recording(uid, "rec-after", 60, "UTC")[0]
     with meter_env() as db:
         assert db.query(RecordingCharge).filter_by(record_id="rec-after").count() == 0
+
+
+def test_text_only_notes_and_analyze_do_not_require_cloud_recording_consent(meter_env, monkeypatch):
+    """iOS 26 local-only never uploads audio and never calls POST /api/me/consent.
+
+    Text-only report generation (`notes`) and live Q&A (`listen_ask` / `ask`)
+    must succeed for an authenticated user whose `recording_consent_at` is NULL,
+    while audio listening (`_ensure_usage()` default `require_consent=True`)
+    continues to enforce cloud-audio recording consent.
+    """
+    from server.app import Session
+
+    _limit(monkeypatch, 5400)
+    uid = _user(meter_env)  # recording_consent_at is None
+    events: list[dict] = []
+    sess = Session.__new__(Session)
+    sess.emit = events.append
+    sess.user_id = uid
+    sess._closed = False
+    sess._workspace = "meeting"
+    sess._pending_asks = []
+    sess._consent_ok = None
+    sess.usage_session_id = None
+    sess.cfg = {"stt": {"listen_scene": "meeting"}}
+    sess._claim_busy = lambda: None
+    sess.pipeline = mock.Mock()
+
+    # Audio path still requires recording consent.
+    assert sess._ensure_usage() is False
+    assert any(e["type"] == "error" and "consent" in e.get("text", "").lower() for e in events)
+    events.clear()
+
+    # Text-only native report (notes + usage) passes without recording_consent_at.
+    sess.ask(
+        "[NOD_NOTES:meeting:zh]\nhi",
+        None,
+        "notes",
+        think=False,
+        usage={"record_id": "rec-no-consent", "duration_s": 120, "tz": "UTC"},
+    )
+    assert not any(e["type"] == "error" for e in events)
+    assert len(sess._pending_asks) == 1
+
+    # Text-only Analyze Q&A (listen_ask / ask) also passes without recording_consent_at.
+    sess._pending_asks.clear()
+    sess.ask("Explain what was just said", None, "listen_ask", think=False)
+    assert not any(e["type"] == "error" for e in events)
+    assert len(sess._pending_asks) == 1
+

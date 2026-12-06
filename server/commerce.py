@@ -6,16 +6,17 @@ from datetime import timedelta
 from typing import Any
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Body, Depends, HTTPException, Request, Response
 from fastapi.responses import RedirectResponse, Response as RawResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 
 from server import apple_siwa
 from server.db import AuditLog, Feedback, Order, ResetToken, StripeEvent, UsageSession, User, db_session, utcnow
 from server.mailer import send_otp_email, send_otp_no_account_email, send_reset_email
 from server.otp import OTP_OK, consume_otp, persist_otp, reusable_otp_code, new_otp_code
+from server.profile import ProfileError, profile_payload, validate_profile_update
 from server.ratelimit import client_ip
 from server.meter import delete_history_session, delete_user_data, list_history, list_pending_history, plan_of, session_file_key, session_file_url, usage_snapshot
 from server.secret_box import decrypt_token, encrypt_token
@@ -155,6 +156,7 @@ def _public_user(user: User, tz: str | None = None) -> dict[str, Any]:
         "id": user.id,
         "email": user.email,
         "name": user.name,
+        "profile": profile_payload(user),
         "plan": plan["id"],
         "plan_name": plan["name"],
         "subscription_status": user.subscription_status,
@@ -470,7 +472,8 @@ def clerk_login(
         else:
             if not user.clerk_id:
                 user.clerk_id = clerk_id
-            if name and not user.name:
+            if name and not user.name and not user.onboarding_completed:
+                # Never refill a name the user cleared after finishing the profile step.
                 user.name = name
         db.flush()
         db.expunge(user)
@@ -561,7 +564,8 @@ def apple_login(
         else:
             if not (user.apple_sub or "").strip():
                 user.apple_sub = apple_sub
-            if name and not (user.name or "").strip():
+            if name and not (user.name or "").strip() and not user.onboarding_completed:
+                # Never refill a name the user cleared after finishing the profile step.
                 user.name = name
         db.flush()
         db.expunge(user)
@@ -632,6 +636,40 @@ def me(request: Request, user: User | None = Depends(optional_user)):
             raise HTTPException(status_code=401, detail="Please sign in")
     # Native apps send their IANA zone so the daily free minutes reset at local midnight.
     return _public_user(user, request.headers.get("x-nod-tz"))
+
+
+@router.patch("/api/me/profile")
+def update_profile(body: dict[str, Any] = Body(...), user: User = Depends(current_user)):
+    """Save or clear the optional basic profile. Current session only, never a body user id."""
+    try:
+        changes = validate_profile_update(body)
+    except ProfileError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    with db_session() as db:
+        if changes:
+            # One conditional UPDATE instead of read-modify-write: an account deleted in the
+            # meantime (deleted_at set) matches no row, so personal data is never written back
+            # into an anonymised row. A deletion that commits after this statement clears the
+            # same columns, so the profile ends up erased either way.
+            written = db.execute(
+                update(User)
+                .where(User.id == user.id, User.deleted_at.is_(None))
+                .values(**changes)
+                .execution_options(synchronize_session=False)
+            )
+            if written.rowcount != 1:
+                raise HTTPException(404, "Account not found")
+        # An empty payload still has to answer for the live row, so read it back under the
+        # same predicate and never hand back an anonymised account.
+        row = db.execute(
+            select(User)
+            .where(User.id == user.id, User.deleted_at.is_(None))
+            .execution_options(populate_existing=True)
+        ).scalar_one_or_none()
+        if row is None:
+            raise HTTPException(404, "Account not found")
+        db.expunge(row)
+    return {"ok": True, "user": _public_user(row)}
 
 
 @router.post("/api/me/consent")
