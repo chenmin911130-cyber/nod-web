@@ -6,7 +6,7 @@ import { CONSENT_LEAD, CONSENT_USE, CONTACT_EMAIL, TERMS_SERVICE } from '../lega
 import { PRIVACY_POLICY, SUPPORT } from './content'
 import Markdown from './markdown'
 import { SITE_ORIGIN, siteUrl } from '../siteOrigin'
-import NodMark from './NodMark'
+import NodMark, { NodWordmark } from './NodMark'
 
 function Shell({
   title,
@@ -37,7 +37,7 @@ function Shell({
         <div className="shell header-inner">
           <a className="brand" href="/">
             <NodMark />
-            {PRODUCT_NAME}
+            <NodWordmark />
           </a>
           <div className="header-actions">
             <a href="/support">Support</a>

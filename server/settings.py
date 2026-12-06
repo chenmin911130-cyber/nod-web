@@ -147,10 +147,10 @@ STT_USD_PER_MINUTE = float(os.environ.get("STT_USD_PER_MINUTE") or "0.01")
 LLM_USD_PER_1K_IN = float(os.environ.get("LLM_USD_PER_1K_IN") or "0.00014")
 LLM_USD_PER_1K_OUT = float(os.environ.get("LLM_USD_PER_1K_OUT") or "0.00028")
 GLOBAL_DAILY_BUDGET_USD = float(os.environ.get("GLOBAL_DAILY_BUDGET_USD") or "25")
-# Off unless QUOTA_DISABLED=1. Daily recording time is the spend control (90 minutes
+# Off unless QUOTA_DISABLED=1. Daily recording time is the spend control (120 minutes
 # of free use per user per local day; native report recordings count via charge_recording).
 QUOTA_DISABLED = os.environ.get("QUOTA_DISABLED", "0").strip().lower() in ("1", "true", "yes")
-DAILY_STT_SECONDS = max(60, int(float(os.environ.get("DAILY_STT_SECONDS") or str(90 * 60))))
+DAILY_STT_SECONDS = max(60, int(float(os.environ.get("DAILY_STT_SECONDS") or str(120 * 60))))
 MAX_AUDIO_HOURS = max(0.5, float(os.environ.get("MAX_AUDIO_HOURS") or "8"))
 HISTORY_RETENTION_DAYS = max(1, int(float(os.environ.get("HISTORY_RETENTION_DAYS") or "30")))
 LISTEN_IDLE_SECONDS = max(60, int(float(os.environ.get("LISTEN_IDLE_SECONDS") or str(15 * 60))))
