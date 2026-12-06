@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hmac
+from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel
@@ -10,6 +11,7 @@ from server.ratelimit import rate_limit
 from server.meter import (
     admin_feedback,
     admin_overview,
+    admin_recording_usage,
     admin_sessions,
     admin_set_stt_limit,
     admin_user_detail,
@@ -102,6 +104,18 @@ def user_delete(user_id: str, _: None = Depends(require_admin)):
 @router.get("/api/admin/sessions")
 def sessions(_: None = Depends(require_admin)):
     return {"ok": True, "sessions": admin_sessions()}
+
+
+@router.get("/api/admin/recording-usage")
+def recording_usage(days: int = 14, day: str = "", _: None = Depends(require_admin)):
+    # Admin-only, and content-free: counts, minutes and limits from the charges.
+    if day:
+        try:
+            datetime.strptime(day, "%Y-%m-%d")
+        except ValueError:
+            raise HTTPException(400, "day must be YYYY-MM-DD")
+        return {"ok": True, **admin_recording_usage(day=day)}
+    return {"ok": True, **admin_recording_usage(days=days)}
 
 
 @router.get("/api/admin/feedback")

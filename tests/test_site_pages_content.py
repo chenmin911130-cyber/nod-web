@@ -51,7 +51,7 @@ class ContentSyncTests(unittest.TestCase):
 class PrivacyCopyTests(unittest.TestCase):
     def test_one_point_zero_facts_are_present_in_both_languages(self):
         required = (
-            "Last updated: 2026-12-04",
+            "Last updated: 2026-12-06",
             "AssemblyAI",
             "DeepSeek",
             "Ollama",
@@ -82,6 +82,21 @@ class PrivacyCopyTests(unittest.TestCase):
             for phrase in required:
                 self.assertIn(phrase, page)
 
+    def test_two_point_zero_facts_are_present_in_both_languages(self):
+        required = (
+            "Recordings stay on your iPhone and are never uploaded",
+            "录音只保存在你的 iPhone 上，不会上传",
+            "Apple Watch recordings go straight from your Apple Watch to your iPhone",
+            "Apple Watch 上的录音通过 Apple 的手表连接直接传到你的 iPhone",
+            "Our servers do not keep that transcript or the report",
+            "我们的服务器不保存这些转写文字和报告",
+            "cross-border transfer",
+            "跨境传输",
+        )
+        for page in (PRIVACY_RENDERED, privacy_page_html()):
+            for phrase in required:
+                self.assertIn(phrase, page)
+
     def test_contact_email_is_the_fixed_public_literal(self):
         self.assertEqual(PUBLIC_CONTACT_EMAIL, "hello@nodpilot.com")
         for page in (PRIVACY_RENDERED, privacy_page_html()):
@@ -100,7 +115,6 @@ class PrivacyCopyTests(unittest.TestCase):
                 "本草案",
                 "(draft)",
                 "openrouter",
-                "watch",
                 "live activity",
                 "keep recording",
                 "medical",

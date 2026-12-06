@@ -148,8 +148,8 @@ def _sign_in_provider(user: User) -> str:
     return "email"
 
 
-def _public_user(user: User) -> dict[str, Any]:
-    snap = usage_snapshot(user.id)
+def _public_user(user: User, tz: str | None = None) -> dict[str, Any]:
+    snap = usage_snapshot(user.id, tz)
     plan = plan_of(user)
     return {
         "id": user.id,
@@ -630,7 +630,8 @@ def me(request: Request, user: User | None = Depends(optional_user)):
             user = _ensure_local_user()
         else:
             raise HTTPException(status_code=401, detail="Please sign in")
-    return _public_user(user)
+    # Native apps send their IANA zone so the daily free minutes reset at local midnight.
+    return _public_user(user, request.headers.get("x-nod-tz"))
 
 
 @router.post("/api/me/consent")

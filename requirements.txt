@@ -16,3 +16,4 @@ stripe==11.4.1
 sentry-sdk[fastapi]==2.19.2
 boto3>=1.35.0,<2.0
 pytest==8.3.4
+tzdata==2026.6

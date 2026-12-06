@@ -6,7 +6,7 @@ import { applySeo } from './track'
 import { SITE_ORIGIN, siteUrl } from '../siteOrigin'
 import NodMark from './NodMark'
 
-type Tab = 'overview' | 'users' | 'sessions' | 'feedback' | 'settings'
+type Tab = 'overview' | 'users' | 'sessions' | 'recordings' | 'feedback' | 'settings'
 
 type Overview = {
   users: number
@@ -80,6 +80,23 @@ type FeedbackRow = {
   created_at: string | null
 }
 
+type RecordingDay = {
+  day: string
+  recordings: number
+  seconds: number
+  users: number
+  users_at_limit: number
+}
+
+type RecordingUser = {
+  user_id: string
+  email: string
+  recordings: number
+  seconds: number
+  limit_seconds: number | null
+  at_limit: boolean
+}
+
 const TOKEN_KEY = 'nod_admin'
 
 function mins(sec: number) {
@@ -118,6 +135,9 @@ export default function AdminPage() {
   const [selected, setSelected] = useState<AdminUser | null>(null)
   const [sessions, setSessions] = useState<SessionRow[]>([])
   const [feedback, setFeedback] = useState<FeedbackRow[]>([])
+  const [recordingDays, setRecordingDays] = useState<RecordingDay[]>([])
+  const [recordingDay, setRecordingDay] = useState('')
+  const [recordingUsers, setRecordingUsers] = useState<RecordingUser[]>([])
   const [backupMsg, setBackupMsg] = useState('')
   const [minutes, setMinutes] = useState('')
   const [quotaMsg, setQuotaMsg] = useState('')
@@ -132,6 +152,11 @@ export default function AdminPage() {
     } else if (which === 'sessions') {
       const out = await adminApi<{ sessions: SessionRow[] }>('/api/admin/sessions')
       setSessions(out.sessions || [])
+    } else if (which === 'recordings') {
+      const out = await adminApi<{ days: RecordingDay[] }>('/api/admin/recording-usage?days=14')
+      setRecordingDays(out.days || [])
+      setRecordingDay('')
+      setRecordingUsers([])
     } else if (which === 'feedback') {
       const out = await adminApi<{ feedback: FeedbackRow[] }>('/api/admin/feedback')
       setFeedback(out.feedback || [])
@@ -211,6 +236,17 @@ export default function AdminPage() {
     await load('users')
   }
 
+  const toggleRecordingDay = async (day: string) => {
+    if (recordingDay === day) {
+      setRecordingDay('')
+      setRecordingUsers([])
+      return
+    }
+    const out = await adminApi<{ users: RecordingUser[] }>(`/api/admin/recording-usage?day=${day}`)
+    setRecordingDay(day)
+    setRecordingUsers(out.users || [])
+  }
+
   const runBackup = async () => {
     setBackupMsg('')
     const out = await adminApi<{ path?: string }>('/api/admin/backup', { method: 'POST' })
@@ -254,6 +290,9 @@ export default function AdminPage() {
             {id === 'overview' ? 'Overview' : id === 'users' ? 'Users' : id === 'sessions' ? 'Sessions' : 'Feedback'}
           </button>
         ))}
+        <button className={tab === 'recordings' ? 'on' : ''} type="button" onClick={() => setTab('recordings')}>
+          Recordings
+        </button>
         <div className="nav-label">SYSTEM</div>
         <button className={tab === 'settings' ? 'on' : ''} type="button" onClick={() => setTab('settings')}>
           Settings
@@ -508,6 +547,79 @@ export default function AdminPage() {
                 </tbody>
               </table>
             </div>
+          </>
+        )}
+
+        {tab === 'recordings' && (
+          <>
+            <div className="admin-top">
+              <div>
+                <h1>Recording usage</h1>
+                <p className="sub">
+                  Native recordings charged against the 90 free minutes. Days are the accounts' own quota days.
+                  No audio, transcript or report content is shown here.
+                </p>
+              </div>
+            </div>
+            <div className="card table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Day</th>
+                    <th>Recordings</th>
+                    <th>Minutes</th>
+                    <th>Accounts</th>
+                    <th>At limit</th>
+                    <th />
+                  </tr>
+                </thead>
+                <tbody>
+                  {recordingDays.map((d) => (
+                    <tr key={d.day}>
+                      <td>{d.day}</td>
+                      <td>{d.recordings}</td>
+                      <td>{mins(d.seconds)}</td>
+                      <td>{d.users}</td>
+                      <td>{d.users_at_limit}</td>
+                      <td>
+                        <button className="ghost" type="button" onClick={() => void toggleRecordingDay(d.day)}>
+                          {recordingDay === d.day ? 'Hide accounts' : 'Accounts'}
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {recordingDays.length === 0 && <p className="sub">No recordings yet.</p>}
+            </div>
+            {recordingDay && (
+              <div className="card table-wrap" style={{ marginTop: 12 }}>
+                <small>{recordingDay} · accounts</small>
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Account</th>
+                      <th>Recordings</th>
+                      <th>Minutes</th>
+                      <th>Limit</th>
+                      <th>Limit reached</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {recordingUsers.map((u) => (
+                      <tr key={u.user_id}>
+                        <td>{u.email || u.user_id}</td>
+                        <td>{u.recordings}</td>
+                        <td>{mins(u.seconds)}</td>
+                        <td>{capLabel(u.limit_seconds)}</td>
+                        <td>{u.at_limit ? <span className="tag off">Yes</span> : 'No'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                {recordingUsers.length === 0 && <p className="sub">No charged recordings that day.</p>}
+              </div>
+            )}
           </>
         )}
 

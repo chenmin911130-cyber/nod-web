@@ -100,7 +100,6 @@ for (const forbidden of [
   '本草案',
   'Aria',
   'OpenRouter',
-  'Watch',
   'Live Activity',
   'Keep recording',
   'medical',
@@ -122,7 +121,21 @@ for (const forbidden of [
   mustNot(privacy, forbidden, 'privacy copy')
 }
 
-must(privacy, 'Last updated: 2026-12-04', 'privacy last-updated line')
+must(privacy, 'Last updated: 2026-12-06', 'privacy last-updated line')
+// P2-QUOTA-SERVER R1-2: 2.0 records on the iPhone only; the Apple Watch app is real
+// and goes through the phone, so the policy must say both.
+must(
+  privacy,
+  'Recordings stay on your iPhone and are never uploaded',
+  'privacy 2.0 no-upload sentence',
+)
+must(
+  privacy,
+  '录音只保存在你的 iPhone 上，不会上传',
+  'privacy Chinese 2.0 no-upload sentence',
+)
+must(privacy, 'Apple Watch recordings go straight from your Apple Watch to your iPhone', 'privacy Watch recordings route')
+must(privacy, 'Apple Watch 上的录音通过 Apple 的手表连接直接传到你的 iPhone', 'privacy Chinese Watch recordings route')
 must(privacy, 'Listen has no language picker', 'privacy Listen cloud transcription')
 must(
   privacy,
