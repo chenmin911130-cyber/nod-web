@@ -472,7 +472,8 @@ def clerk_login(
         else:
             if not user.clerk_id:
                 user.clerk_id = clerk_id
-            if name and not user.name:
+            if name and not user.name and not user.onboarding_completed:
+                # Never refill a name the user cleared after finishing the profile step.
                 user.name = name
         db.flush()
         db.expunge(user)
@@ -563,7 +564,8 @@ def apple_login(
         else:
             if not (user.apple_sub or "").strip():
                 user.apple_sub = apple_sub
-            if name and not (user.name or "").strip():
+            if name and not (user.name or "").strip() and not user.onboarding_completed:
+                # Never refill a name the user cleared after finishing the profile step.
                 user.name = name
         db.flush()
         db.expunge(user)
