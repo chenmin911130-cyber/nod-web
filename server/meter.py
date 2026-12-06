@@ -956,20 +956,31 @@ def delete_user_data(user_id: str) -> None:
         db.execute(delete(UsageDay).where(UsageDay.user_id == user_id))
         db.execute(delete(RecordingCharge).where(RecordingCharge.user_id == user_id))
         db.execute(delete(QuotaZone).where(QuotaZone.user_id == user_id))
-        user = db.get(User, user_id)
-        if user:
-            user.deleted_at = utcnow()
-            user.email = f"deleted-{user_id[:10]}@invalid.local"
-            user.password_hash = hash_placeholder()
-            user.name = ""
-            user.phone = None
-            user.age = None
-            user.gender = None
-            user.onboarding_completed = False
-            user.stripe_customer_id = ""
-            user.stripe_subscription_id = ""
-            user.recording_consent_at = None
-            user.apple_refresh_token = ""
+        # Explicit SQL instead of assigning attributes on a loaded row: SQLAlchemy only flushes
+        # attributes whose value differs from the one this transaction read, so a profile written
+        # by a concurrent request between our read and this flush would survive an ORM-style
+        # anonymisation. These literal values are written unconditionally, and the WHERE carries no
+        # deleted_at filter, so an account already marked deleted is scrubbed again rather than
+        # skipped.
+        db.execute(
+            update(User)
+            .where(User.id == user_id)
+            .values(
+                deleted_at=utcnow(),
+                email=f"deleted-{user_id[:10]}@invalid.local",
+                password_hash=hash_placeholder(),
+                name="",
+                phone=None,
+                age=None,
+                gender=None,
+                onboarding_completed=False,
+                stripe_customer_id="",
+                stripe_subscription_id="",
+                recording_consent_at=None,
+                apple_refresh_token="",
+            )
+            .execution_options(synchronize_session=False)
+        )
 
 
 def hash_placeholder() -> str:
