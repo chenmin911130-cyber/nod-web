@@ -4,6 +4,8 @@ Last updated: 2026-12-06
 
 **NodPilot 2.0 iPhone app and Apple Watch app (build 154 and later).** Recordings stay on your iPhone and are never uploaded. Speech is transcribed on your iPhone (iOS 26 or later; earlier versions keep the recording without a transcript or report). Apple Watch recordings go straight from your Apple Watch to your iPhone through Apple's Watch connection, not through our servers. To write a report, or to answer a question you ask in Analyze, the app sends the meeting's text transcript (not audio) to our servers, which pass it to DeepSeek hosted on Ollama Cloud (DeepSeek's own API as a fallback); that processing is outside your region, so the text is a cross-border transfer for that purpose only. Our servers do not keep that transcript or the report: the answer goes back to the app and stays on your iPhone. Our servers keep your account details and usage records for the daily free minutes (recording length, an identifier for the recording and report counts, with no meeting content); deleting your account deletes them. Translation in the Translate tab runs on your iPhone. The rest of this policy describes the 1.0 app and the website.
 
+**Optional profile.** In the 2.0 app you can add a name, phone number, age and gender to your account, or skip that step and use every feature without it. All four fields are optional: none of them is needed to use the app. We use them only to show your profile back to you in the app; they are not sent to the AI providers listed below and are not used for advertising. You can edit or clear them at any time from Account, and deleting your account erases them. A phone number is checked for format only: we do not send an SMS, do not verify the number, and do not use it to sign in or to link accounts.
+
 Nodpilot helps you follow a meeting, lecture, or Live Q&A and keep notes. This policy describes how the 1.0 app handles audio, text, and saved content.
 
 **Microphone.** Nodpilot uses the microphone only after you tap Start. If you already started a session, listening can continue while the screen is locked, and a local notice on the device lets you tap to return to the app.
@@ -39,7 +41,7 @@ Typed translation: text you type to translate is translated on the device when t
 
 It does not delete your Apple or Google account itself. Some records may remain: feedback messages you sent us, sign-in code records, and limited security/event logs on our servers; email [{{CONTACT_EMAIL}}](mailto:{{CONTACT_EMAIL}}) and we will remove them on request. Copies held by third-party providers are governed by their terms.
 
-**Data we collect, no selling, no tracking.** This list matches our App Store privacy label: email address and name (for sign-in and your account, and your email if you send feedback), user ID, audio, other user content (transcripts, translations, questions, answers, notes, attached files, and text you type to translate), feedback you send, and usage counts (sessions, transcription time, AI usage) for plan limits. All of it is linked to your account, used only to provide the app and support, and not used for tracking. We do not sell your personal data and do not use it for advertising. The app contains no advertising, tracking or analytics SDK and does not ask to track you across other apps and sites. On our website (not the app) we keep simple first-party event counts (event name, page and IP address, not linked to an account) and use Cloudflare for delivery and Clerk for web sign-in. Our servers also keep operation logs that carry your account ID. We use them only to make the app work and to troubleshoot problems, never for advertising or tracking.
+**Data we collect, no selling, no tracking.** This list matches our App Store privacy label: email address and name (for sign-in and your account, and your email if you send feedback), the phone number, age and gender you may add to your optional profile, user ID, audio, other user content (transcripts, translations, questions, answers, notes, attached files, and text you type to translate), feedback you send, and usage counts (sessions, transcription time, AI usage) for plan limits. All of it is linked to your account, used only to provide the app and support, and not used for tracking. We do not sell your personal data and do not use it for advertising. The app contains no advertising, tracking or analytics SDK and does not ask to track you across other apps and sites. On our website (not the app) we keep simple first-party event counts (event name, page and IP address, not linked to an account) and use Cloudflare for delivery and Clerk for web sign-in. Our servers also keep operation logs that carry your account ID. We use them only to make the app work and to troubleshoot problems, never for advertising or tracking.
 
 **Children.** Nodpilot is not directed to children under 13, and we do not knowingly collect data from them. Contact us and we will delete it.
 
@@ -50,6 +52,8 @@ It does not delete your Apple or Google account itself. Some records may remain:
 ## 中文
 
 **NodPilot 2.0 iPhone 应用与 Apple Watch 应用（build 154 及以后）。** 录音只保存在你的 iPhone 上，不会上传。语音在 iPhone 本机转写（需要 iOS 26 或更高版本；更早的版本只保存录音，不生成转写和报告）。Apple Watch 上的录音通过 Apple 的手表连接直接传到你的 iPhone，不经过我们的服务器。生成报告，或回答你在「分析」里提出的问题时，应用会把会议的文字转写（不是音频）发送到我们的服务器，再交给托管在 Ollama Cloud 上的 DeepSeek（DeepSeek 官方接口作为备用）；处理地点不在你所在地区，因此文字会跨境传输，且只用于这一目的。我们的服务器不保存这些转写文字和报告：回答返回应用后保存在你的 iPhone 上。我们的服务器保留你的账户资料和每日免费时长的使用记录（录音时长、录音标识和报告次数，不含会议内容）；删除账户会一并删除。「翻译」页的翻译在 iPhone 本机完成。本政策其余部分说明 1.0 版本应用和网站。
+
+**可选资料。** 在 2.0 应用里，你可以为账号添加姓名、手机号、年龄和性别，也可以跳过这一步，跳过不影响使用任何功能。这四项都是可选的，没有任何一项是使用应用的前提。我们只用它们在你的账号资料里向你展示；不会把它们发送给下面列出的 AI 服务商，也不会用于广告。你可以随时在「账户」里修改或清除，删除账号时会一并删除。手机号只做格式检查：我们不会发送短信、不会验证号码，也不会用它登录或关联账号。
 
 Nodpilot 帮你在会议、课堂或现场问答中跟上内容，并保存笔记。本政策说明 1.0 版本如何处理音频、文字和保存的内容。
 
@@ -86,7 +90,7 @@ Nodpilot 帮你在会议、课堂或现场问答中跟上内容，并保存笔�
 
 它不会删除你的 Apple 或 Google 账号本身。有些记录可能保留：你发送给我们的反馈、登录验证码记录，以及服务器上有限的安全/事件日志；发邮件到 [{{CONTACT_EMAIL}}](mailto:{{CONTACT_EMAIL}})，我们会按你的要求删除。第三方服务商保存的副本按其条款处理。
 
-**我们收集的数据，不出售、不跟踪。** 这份清单与我们的 App Store 隐私标签一致：邮箱地址和姓名（用于登录和账号；如果你发送反馈，也包括你的邮箱）、用户 ID、音频、其他用户内容（转写、翻译、问题、回答、笔记、附加文件，以及你输入要翻译的文字）、你发送的反馈，以及用于套餐限额的使用次数（场次、转写时长、AI 使用量）。这些数据都与你的账号关联，仅用于提供应用和支持，不用于跟踪。我们不会出售你的个人数据，也不会将其用于广告。应用内没有广告、跟踪或分析 SDK，也不会请求跨其他应用和网站跟踪你。在我们的网站（不是应用）上，我们会记录简单的第一方事件计数（事件名称、页面和 IP 地址，不与账号关联），并使用 Cloudflare 提供访问、Clerk 处理网页登录。我们的服务器还会保留带有你账号 ID 的运行/操作日志，仅用于让应用正常运行和排查问题，绝不用于广告或跟踪。
+**我们收集的数据，不出售、不跟踪。** 这份清单与我们的 App Store 隐私标签一致：邮箱地址和姓名（用于登录和账号；如果你发送反馈，也包括你的邮箱）、你可以在可选资料里填写的手机号、年龄和性别、用户 ID、音频、其他用户内容（转写、翻译、问题、回答、笔记、附加文件，以及你输入要翻译的文字）、你发送的反馈，以及用于套餐限额的使用次数（场次、转写时长、AI 使用量）。这些数据都与你的账号关联，仅用于提供应用和支持，不用于跟踪。我们不会出售你的个人数据，也不会将其用于广告。应用内没有广告、跟踪或分析 SDK，也不会请求跨其他应用和网站跟踪你。在我们的网站（不是应用）上，我们会记录简单的第一方事件计数（事件名称、页面和 IP 地址，不与账号关联），并使用 Cloudflare 提供访问、Clerk 处理网页登录。我们的服务器还会保留带有你账号 ID 的运行/操作日志，仅用于让应用正常运行和排查问题，绝不用于广告或跟踪。
 
 **儿童。** Nodpilot 不面向 13 岁以下的儿童，我们也不会在知情的情况下收集他们的数据。请联系我们，我们会将其删除。
 

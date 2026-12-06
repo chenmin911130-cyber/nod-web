@@ -43,13 +43,17 @@ def normalize_phone(raw: Any) -> str | None:
         compact = compact.replace(ch, "")
     if not compact:
         return None
-    digits = compact[1:] if compact.startswith("+") else compact
+    # A country code is never guessed: a local-only number must not be stored as if it were
+    # international. The native UI labels the field "include country code".
+    if not compact.startswith("+"):
+        raise ProfileError("Phone must start with + and the country code")
+    digits = compact[1:]
     if not digits.isdigit() or not digits.isascii():
         raise ProfileError("Phone must contain only digits, spaces, hyphens, parentheses or a leading +")
     if not 7 <= len(digits) <= 15:
-        raise ProfileError("Phone must have 7 to 15 digits")
+        raise ProfileError("Phone must have 7 to 15 digits after +")
     if digits[0] == "0":
-        raise ProfileError("Phone must start with a non-zero digit")
+        raise ProfileError("Phone must start with a non-zero digit after +")
     return f"+{digits}"
 
 
@@ -87,8 +91,11 @@ def profile_payload(user: User) -> dict[str, Any]:
     }
 
 
-def apply_profile_update(user: User, body: dict[str, Any]) -> None:
-    """Validate the whole payload before touching the row, so a bad field saves nothing."""
+def validate_profile_update(body: dict[str, Any]) -> dict[str, Any]:
+    """Return the column values to write, or {} when nothing changes.
+
+    The whole payload is validated before any statement runs, so one bad field saves nothing.
+    """
     unknown = set(body) - UPDATE_FIELDS
     if unknown:
         # Names are not echoed back: the request body is unvalidated input.
@@ -110,6 +117,4 @@ def apply_profile_update(user: User, body: dict[str, Any]) -> None:
         # Saving the profile page or skipping it marks onboarding done; false never un-does that.
         if flag:
             changes["onboarding_completed"] = True
-
-    for field, value in changes.items():
-        setattr(user, field, value)
+    return changes
