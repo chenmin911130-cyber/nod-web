@@ -962,6 +962,10 @@ def delete_user_data(user_id: str) -> None:
             user.email = f"deleted-{user_id[:10]}@invalid.local"
             user.password_hash = hash_placeholder()
             user.name = ""
+            user.phone = None
+            user.age = None
+            user.gender = None
+            user.onboarding_completed = False
             user.stripe_customer_id = ""
             user.stripe_subscription_id = ""
             user.recording_consent_at = None

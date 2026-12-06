@@ -6,7 +6,7 @@ from datetime import timedelta
 from typing import Any
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Body, Depends, HTTPException, Request, Response
 from fastapi.responses import RedirectResponse, Response as RawResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
@@ -16,6 +16,7 @@ from server import apple_siwa
 from server.db import AuditLog, Feedback, Order, ResetToken, StripeEvent, UsageSession, User, db_session, utcnow
 from server.mailer import send_otp_email, send_otp_no_account_email, send_reset_email
 from server.otp import OTP_OK, consume_otp, persist_otp, reusable_otp_code, new_otp_code
+from server.profile import ProfileError, apply_profile_update, profile_payload
 from server.ratelimit import client_ip
 from server.meter import delete_history_session, delete_user_data, list_history, list_pending_history, plan_of, session_file_key, session_file_url, usage_snapshot
 from server.secret_box import decrypt_token, encrypt_token
@@ -155,6 +156,7 @@ def _public_user(user: User, tz: str | None = None) -> dict[str, Any]:
         "id": user.id,
         "email": user.email,
         "name": user.name,
+        "profile": profile_payload(user),
         "plan": plan["id"],
         "plan_name": plan["name"],
         "subscription_status": user.subscription_status,
@@ -632,6 +634,24 @@ def me(request: Request, user: User | None = Depends(optional_user)):
             raise HTTPException(status_code=401, detail="Please sign in")
     # Native apps send their IANA zone so the daily free minutes reset at local midnight.
     return _public_user(user, request.headers.get("x-nod-tz"))
+
+
+@router.patch("/api/me/profile")
+def update_profile(body: dict[str, Any] = Body(...), user: User = Depends(current_user)):
+    """Save or clear the optional basic profile. Current session only, never a body user id."""
+    with db_session() as db:
+        row = db.get(User, user.id)
+        # Re-check inside the write transaction: a concurrently deleted account must not be
+        # revived with new personal data.
+        if row is None or row.deleted_at is not None:
+            raise HTTPException(404, "Account not found")
+        try:
+            apply_profile_update(row, body)
+        except ProfileError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        db.flush()
+        db.expunge(row)
+    return {"ok": True, "user": _public_user(row)}
 
 
 @router.post("/api/me/consent")
