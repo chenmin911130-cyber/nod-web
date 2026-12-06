@@ -270,7 +270,6 @@ def otp_request(
     __: None = Depends(rate_limit_global("otp-request", 300, 600)),
 ):
     email = body.email.strip().lower()
-    intent = "signup" if body.intent == "signup" else "login"
     if not valid_email(email):
         raise HTTPException(400, "Enter a valid email")
     if not allow_email_otp(email):
@@ -278,15 +277,11 @@ def otp_request(
     with db_session() as db:
         user = db.query(User).filter(User.email == email, User.deleted_at.is_(None)).first()
         exists = user is not None
+    # Unified app-only email OTP: new emails create an account in-app instead
+    # of receiving a "sign up on the web" email.
+    intent = "login" if exists and body.intent != "signup" else "signup"
     ip = client_ip(request)
     ua = (request.headers.get("user-agent") or "")[:200]
-
-    if intent == "login" and not exists:
-        sent = send_otp_no_account_email(email)
-        if not sent and not is_local_request(request):
-            raise HTTPException(503, "Could not send the code. Try again shortly.")
-        log.info("otp request email=%s intent=%s ip=%s ua=%s", _mask_email(email), intent, ip, ua)
-        return {"ok": True, "message": OTP_OK}
 
     reusable = reusable_otp_code(email)
     if reusable:
@@ -324,11 +319,7 @@ def otp_verify(
         user = db.query(User).filter(User.email == email, User.deleted_at.is_(None)).first()
         created = False
         if user is None:
-            if row.intent != "signup" and body.intent != "signup":
-                raise HTTPException(401, "That code is invalid or expired")
             consented = bool(row.consent or body.consent)
-            if not consented:
-                raise HTTPException(400, "Agree to the Terms to create an account")
             user = User(
                 id=new_id(),
                 email=email,

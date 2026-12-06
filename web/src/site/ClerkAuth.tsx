@@ -46,7 +46,6 @@ export function ClerkChrome() {
     <>
       <ClerkSignOutGate />
       <ClerkExchange />
-      <ClerkOneTap />
     </>
   )
 }
@@ -219,17 +218,127 @@ export function GoogleButton({ next = '/app' }: { next?: string }) {
   )
 }
 
+const HOP_SHELL_STYLE = {
+  minHeight: '100dvh',
+  background: '#0b0b0c',
+  color: '#f2f2f2',
+  display: 'grid',
+  placeItems: 'center',
+  padding: '24px',
+  fontFamily: '-apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif',
+  textAlign: 'center' as const,
+}
+
+/**
+ * Silent dark hop used by the iOS app's "Continue with Google" sheet
+ * (`/login?native_return=1`). Never renders web sign-in chrome, email forms,
+ * or web workspace links — it immediately redirects into Google OAuth and
+ * returns the exchanged session token straight to `nodpilot://`.
+ */
+export function NativeGoogleHopPage() {
+  const { isLoaded, isSignedIn, getToken: getClerkToken } = useAuth()
+  const clerk = useClerk()
+  const { signIn } = useSignIn()
+  const started = useRef(false)
+  const [err, setErr] = useState('')
+  const [loadFailed, setLoadFailed] = useState(false)
+
+  useEffect(() => {
+    if (isLoaded) {
+      setLoadFailed(false)
+      return
+    }
+    const timer = window.setTimeout(() => setLoadFailed(true), CLERK_LOAD_TIMEOUT_MS)
+    return () => window.clearTimeout(timer)
+  }, [isLoaded])
+
+  const launch = async () => {
+    setErr('')
+    try {
+      if (isSignedIn) {
+        const sessionToken = await getClerkToken({ skipCache: true })
+        if (!sessionToken) throw new Error('Google session expired. Try again.')
+        await exchangeClerkSession(sessionToken)
+        maybeReturnToNativeApp(getToken())
+        return
+      }
+      if (!signIn) return
+      const complete = '/login?native_return=1'
+      if (typeof signIn.authenticateWithRedirect === 'function') {
+        await signIn.authenticateWithRedirect({
+          strategy: 'oauth_google',
+          redirectUrl: '/sso-callback',
+          redirectUrlComplete: complete,
+        })
+        return
+      }
+      const sso = (signIn as { sso?: (opts: Record<string, string>) => Promise<unknown> }).sso
+      if (sso) {
+        await sso({
+          strategy: 'oauth_google',
+          redirectUrl: complete,
+          redirectCallbackUrl: '/sso-callback',
+        })
+        return
+      }
+      setErr('Google sign-in is unavailable right now.')
+    } catch (ex) {
+      await clerk.signOut().catch(() => undefined)
+      setErr(ex instanceof Error ? ex.message : 'Google sign-in failed')
+    }
+  }
+
+  useEffect(() => {
+    if (!isLoaded || started.current) return
+    if (!isSignedIn && !signIn) return
+    started.current = true
+    void launch()
+  }, [isLoaded, isSignedIn, signIn])
+
+  const loadErr = googleLoadError(loadFailed)
+  const message = err || loadErr
+
+  return (
+    <div style={HOP_SHELL_STYLE}>
+      <div style={{ maxWidth: 320 }}>
+        <p style={{ margin: 0, fontSize: 15, color: '#a1a1aa' }}>
+          {message || 'Continuing with Google…'}
+        </p>
+        {message && (
+          <button
+            type="button"
+            onClick={() => {
+              started.current = false
+              void launch()
+            }}
+            style={{
+              marginTop: 16,
+              padding: '10px 20px',
+              borderRadius: 999,
+              border: 'none',
+              background: '#e3be7a',
+              color: '#0b0b0c',
+              fontWeight: 600,
+              fontSize: 15,
+              cursor: 'pointer',
+            }}
+          >
+            Try again
+          </button>
+        )}
+        <div id={CLERK_CAPTCHA_ELEMENT_ID} />
+      </div>
+    </div>
+  )
+}
+
 export function SSOCallbackPage() {
   return (
-    <div className="nod-site-page">
-      <div className="site-wrap">
-        <div className="site-card">
-          <div className="eyebrow">GOOGLE</div>
-          <h1>Finishing sign-in…</h1>
-          <p>Hold on — Nodpilot is opening the workspace.</p>
-          <AuthenticateWithRedirectCallback />
-          <div id={CLERK_CAPTCHA_ELEMENT_ID} />
-        </div>
+    <div style={HOP_SHELL_STYLE}>
+      <div>
+        <p style={{ margin: 0, fontSize: 15, color: '#a1a1aa' }}>Finishing sign-in…</p>
+        <AuthenticateWithRedirectCallback />
+        <div id={CLERK_CAPTCHA_ELEMENT_ID} />
       </div>
     </div>
   )
