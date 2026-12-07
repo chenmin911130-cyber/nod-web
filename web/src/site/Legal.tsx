@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from 'react'
+import { useEffect, useRef, type ReactNode } from 'react'
 import { applySeo, track } from './track'
 import './Site.css'
 import { PRODUCT_NAME } from '../brand'
@@ -8,19 +8,30 @@ import Markdown from './markdown'
 import { SITE_ORIGIN, siteUrl } from '../siteOrigin'
 import NodMark, { NodWordmark } from './NodMark'
 
+/** Bilingual copy is split by `## English` / `## 中文` headings; give them anchors. */
+const SECTION_ANCHORS: Record<string, string> = {
+  english: 'section-en',
+  '中文': 'section-zh',
+}
+
 function Shell({
   title,
   path,
   description,
   eyebrow = 'LEGAL',
+  contact,
   children,
 }: {
   title: string
   path: string
   description: string
   eyebrow?: string
+  contact?: string
   children: ReactNode
 }) {
+  const bodyRef = useRef<HTMLDivElement>(null)
+  const bilingual = path === '/privacy' || path === '/support'
+
   useEffect(() => {
     applySeo({
       title: `${title} — ${PRODUCT_NAME}`,
@@ -31,27 +42,82 @@ function Shell({
       robots: 'index,follow',
     })
   }, [description, path, title])
+
+  useEffect(() => {
+    const headings = bodyRef.current?.querySelectorAll('h2')
+    if (!headings) return
+    headings.forEach((heading) => {
+      const anchor = SECTION_ANCHORS[(heading.textContent ?? '').trim().toLowerCase()]
+      if (anchor) heading.id = anchor
+    })
+  }, [path, title])
+
   return (
     <div className="nod-site-page">
       <header className="site-header">
         <div className="shell header-inner">
-          <a className="brand" href="/">
-            <NodMark />
-            <NodWordmark />
+          <a className="brand" href="/" aria-label="NodPilot">
+            <NodMark size={30} />
+            <NodWordmark size={21} />
           </a>
-          <div className="header-actions">
-            <a href="/support">Support</a>
-            <a href="/privacy">Privacy</a>
-          </div>
+          <nav className="header-actions" aria-label="Primary">
+            <a href="/" className={path === '/' ? 'active' : undefined}>
+              Home
+            </a>
+            <a href="/support" className={path === '/support' ? 'active' : undefined}>
+              Support
+            </a>
+            <a href="/privacy" className={path === '/privacy' ? 'active' : undefined}>
+              Privacy
+            </a>
+            <a className="lang-pill" href="/zh">
+              中文
+            </a>
+          </nav>
         </div>
       </header>
       <div className="site-wrap">
         <div className="site-card legal-body">
-          <div className="eyebrow">{eyebrow}</div>
-          <h1>{title}</h1>
-          {children}
+          <div className="legal-head">
+            <div className="nod-eyebrow-pill">
+              <span className="nod-live-dot" aria-hidden="true" />
+              <span>{eyebrow}</span>
+            </div>
+            <h1>{title}</h1>
+            <p className="legal-lead">{description}</p>
+            {bilingual ? (
+              <div className="legal-lang-bar">
+                <a className="legal-jump-pill" href="#section-en">
+                  EN
+                </a>
+                <a className="legal-jump-pill" href="#section-zh">
+                  中文
+                </a>
+                {contact ? (
+                  <a className="legal-jump-pill legal-jump-pill-contact" href={`mailto:${contact}`}>
+                    {contact}
+                  </a>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+          <div className="legal-sections" ref={bodyRef}>
+            {children}
+          </div>
         </div>
       </div>
+      <footer className="shell nod-footer">
+        <div className="nod-footer-brand">
+          <NodMark size={22} />
+          <NodWordmark size={16} />
+        </div>
+        <div className="nod-footer-links">
+          <a href="/">Home</a>
+          <a href="/support">Support</a>
+          <a href="/privacy">Privacy</a>
+          <a href="/terms">Terms</a>
+        </div>
+      </footer>
     </div>
   )
 }
@@ -64,7 +130,7 @@ export function PrivacyPage() {
     <Shell
       title="Privacy Policy"
       path="/privacy"
-      description="How the Nodpilot 1.0 app handles audio, text, and saved content."
+      description="How the NodPilot app handles audio, text, and saved content."
     >
       <Markdown source={PRIVACY_POLICY} contactEmail={CONTACT_EMAIL} />
     </Shell>
@@ -76,8 +142,9 @@ export function SupportPage() {
     <Shell
       title="Support"
       path="/support"
-      description="Get help with Nodpilot 1.0 and read the answers to common questions."
+      description="Get help with NodPilot and read the answers to common questions."
       eyebrow="SUPPORT"
+      contact={CONTACT_EMAIL}
     >
       <Markdown source={SUPPORT} contactEmail={CONTACT_EMAIL} />
     </Shell>
@@ -89,7 +156,7 @@ export function TermsPage() {
     <Shell
       title="Terms of Service"
       path="/terms"
-      description="Terms for using Nodpilot during free public testing."
+      description="Terms for using NodPilot during free public testing."
     >
       <p>Last updated: 5 September 2026.</p>
       <h2>The service</h2>
@@ -130,7 +197,7 @@ export function ConsentPage() {
     <Shell
       title="Recording consent"
       path="/consent"
-      description="What you confirm before Nodpilot starts the microphone."
+      description="What you confirm before NodPilot starts the microphone."
     >
       <p>{CONSENT_LEAD}</p>
       <h2>Before you start recording</h2>

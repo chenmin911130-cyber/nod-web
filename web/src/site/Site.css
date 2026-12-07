@@ -858,9 +858,9 @@ html.nod-site #root {
 
 /* ================= Shared Subpages (Support / Privacy / Terms / Legal / Forms) ================= */
 .site-wrap {
-  width: min(calc(100% - 48px), 760px);
+  width: min(calc(100% - 48px), 800px);
   margin: 0 auto;
-  padding: 48px 0 72px;
+  padding: 56px 0 72px;
 }
 
 .site-wrap.wide {
@@ -875,6 +875,17 @@ html.nod-site #root {
   box-shadow: 0 24px 80px rgba(0, 0, 0, 0.35);
 }
 
+/* Legal / Support reading card — matches the landing warm-black surfaces. */
+.site-card.legal-body {
+  padding: 2.3rem 2.3rem 2.6rem;
+  border-radius: 24px;
+  border-color: var(--nod-card-border);
+  background: linear-gradient(180deg, rgba(23, 21, 15, 0.96), rgba(15, 14, 13, 0.98));
+  box-shadow:
+    0 28px 90px rgba(0, 0, 0, 0.45),
+    inset 0 1px 0 rgba(242, 210, 158, 0.06);
+}
+
 .nod-site-page .eyebrow {
   color: var(--nod-gold);
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
@@ -887,9 +898,75 @@ html.nod-site #root {
 .site-card h1 {
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", sans-serif;
   font-size: clamp(1.8rem, 4vw, 2.4rem);
+  font-weight: 700;
   letter-spacing: -0.025em;
   margin: 0.5rem 0 1rem;
   color: var(--nod-tx);
+}
+
+.legal-body .legal-head {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 14px;
+  padding-bottom: 22px;
+  border-bottom: 1px solid var(--nod-line);
+}
+
+.legal-body .legal-head h1 {
+  margin: 0;
+  font-size: clamp(1.9rem, 4vw, 2.45rem);
+  line-height: 1.14;
+  letter-spacing: -0.03em;
+}
+
+.legal-body .legal-lead {
+  margin: 0;
+  max-width: 62ch;
+  color: var(--nod-t2);
+  font-size: 15.5px;
+  line-height: 1.7;
+}
+
+.legal-lang-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.legal-jump-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--nod-warm-border);
+  background: rgba(242, 210, 158, 0.05);
+  color: var(--nod-gold);
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  text-decoration: none;
+  transition: border-color 0.18s ease, background 0.18s ease, color 0.18s ease;
+}
+
+.legal-jump-pill:hover {
+  border-color: rgba(227, 183, 123, 0.5);
+  background: rgba(242, 210, 158, 0.1);
+  color: var(--nod-gold-start);
+}
+
+.legal-jump-pill.legal-jump-pill-contact {
+  text-transform: none;
+  letter-spacing: 0.01em;
+  color: var(--nod-t2);
+}
+
+.legal-jump-pill.legal-jump-pill-contact:hover {
+  color: var(--nod-gold-start);
 }
 
 .site-card p,
@@ -897,6 +974,11 @@ html.nod-site #root {
 .legal-body li {
   color: var(--nod-t2);
   line-height: 1.8;
+}
+
+.legal-body p {
+  margin: 0.85rem 0;
+  font-size: 15px;
 }
 
 .legal-body a {
@@ -909,15 +991,69 @@ html.nod-site #root {
   color: var(--nod-gold-start);
 }
 
+.legal-body .legal-sections > h2:first-child {
+  margin-top: 1.4rem;
+  padding-top: 0;
+  border-top: 0;
+}
+
+.legal-body .legal-sections > h2:first-child::after {
+  display: none;
+}
+
 .legal-body h2 {
+  position: relative;
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", sans-serif;
-  margin: 1.8rem 0 0.6rem;
+  margin: 2.2rem 0 0.65rem;
+  padding-top: 1.35rem;
+  border-top: 1px solid var(--nod-line);
   font-size: 1.2rem;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  color: var(--nod-tx);
+  scroll-margin-top: 96px;
+}
+
+.legal-body h2::after {
+  content: '';
+  position: absolute;
+  top: -1px;
+  left: 0;
+  width: 46px;
+  height: 1px;
+  background: linear-gradient(90deg, var(--nod-gold), rgba(227, 183, 123, 0));
+}
+
+.legal-body h3 {
+  margin: 1.6rem 0 0.5rem;
+  font-size: 1.02rem;
+  font-weight: 600;
   color: var(--nod-tx);
 }
 
+.legal-body strong {
+  color: #f3f1ec;
+  font-weight: 600;
+}
+
 .legal-body ul {
-  padding-left: 1.2rem;
+  padding-left: 1.15rem;
+  margin: 0.8rem 0 1rem;
+  display: grid;
+  gap: 0.5rem;
+}
+
+.legal-body li {
+  padding-left: 0.15rem;
+  font-size: 15px;
+}
+
+.legal-body li::marker {
+  color: var(--nod-gold);
+}
+
+.nod-site-page .header-actions a.active {
+  color: var(--nod-gold);
 }
 
 .funnel {
@@ -1225,6 +1361,21 @@ html.nod-site #root {
   .site-card {
     padding: 1.4rem 1.15rem;
   }
+  .site-card.legal-body {
+    padding: 1.5rem 1.15rem 1.8rem;
+    border-radius: 20px;
+  }
+  .legal-body .legal-head {
+    gap: 12px;
+    padding-bottom: 18px;
+  }
+  .legal-body .legal-head h1 {
+    font-size: clamp(1.65rem, 6.6vw, 2.05rem);
+  }
+  .legal-body h2 {
+    margin-top: 1.8rem;
+    padding-top: 1.1rem;
+  }
   .site-form input,
   .site-form textarea {
     font-size: 16px;
@@ -1240,6 +1391,10 @@ html.nod-site #root {
     font-size: 13px;
   }
   .nod-site-page .header-actions a.hide-xs {
+    display: none;
+  }
+  /* Legal pages: keep Support / Privacy / 中文 on small screens, drop Home. */
+  .nod-site-page .header-actions a[href='/'] {
     display: none;
   }
   .nod-stage {
@@ -1264,5 +1419,20 @@ html.nod-site #root {
   .nod-cta-row {
     flex-direction: column;
     align-items: stretch;
+  }
+  .legal-lang-bar {
+    gap: 6px;
+  }
+  .legal-jump-pill {
+    padding: 6px 11px;
+    font-size: 11.5px;
+  }
+  .legal-jump-pill.legal-jump-pill-contact {
+    width: 100%;
+    justify-content: center;
+  }
+  .nod-site-page .nod-footer {
+    gap: 14px;
+    padding-bottom: calc(40px + env(safe-area-inset-bottom));
   }
 }
