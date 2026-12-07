@@ -1,31 +1,31 @@
 ## English
 
-Nodpilot helps you follow a meeting, lecture, or Live Q&A and keep notes. This page answers the questions people ask most about the 1.0 app.
+NodPilot follows a meeting, a lecture or a Live Q&A for you and turns it into notes and reports. These are the questions people ask most about NodPilot 2.0.
 
-**What can I do with Nodpilot?** Choose a mode, tap Start, and follow captions on your phone. You can translate what you hear, write notes, and come back to saved sessions in History.
+**What can I do with NodPilot?** Get live bilingual captions on iPhone (iOS 26 or later), record from your Apple Watch, and turn a session into an instant AI report. You also get 120 free minutes every day.
 
-**When does Nodpilot use the microphone?** Only after you tap Start. If a session has already started, listening can continue while the screen is locked, and a local notice on the device lets you tap to return to the app.
+**When does NodPilot use the microphone, and are recordings uploaded?** The microphone starts only after you tap Start. Recordings stay on your iPhone and are never uploaded.
 
-**Where do transcription and translation run?** On iPhone, audio in Listen is sent to AssemblyAI for cloud transcription, because Listen uses automatic language detection, and that applies for the whole session, not only when you tap Start. Listen has no language picker. Translate transcribes on the device only when you pick a specific From language instead of Auto (the Auto-detect choice in the picker), the system supports it, and the language pack is installed; when From is Auto, or when any of these conditions is unmet, Translate sends audio to AssemblyAI as well. A mid-session on-device failure does not switch that session to the cloud; the next session you start in that language uses AssemblyAI. The cloud is also used to generate summaries and Live Q&A answers. Text you type to translate uses an installed on-device language pack; otherwise it is sent to our servers, and it is not saved to History. Translation of speech in the Translate tab is done on our servers by the language models listed in the Privacy Policy.
+**How does optional iCloud sync work?** iCloud sync is off by default for every account. If you turn it on in Account settings, the app syncs your text transcripts and AI reports only, through your personal Apple iCloud Private Database. Audio recordings are never synced. Deleting your account also deletes the synced iCloud data.
 
-**Is anything else sent to the cloud?** Yes. Summaries and Live Q&A answers are generated in the cloud by language models: the text of the session is sent to our servers. After you sign in, your notes and saved sessions are stored on our servers for History. Saved sessions are kept for 30 days and then deleted. Interface settings stay on the device. The [privacy policy](/privacy) lists the service providers and explains retention.
+**How do the daily free minutes work?** You get 120 free minutes every day, and they reset at local midnight on your iPhone. Our servers keep usage counters — recording length, a recording identifier and report counts — with no meeting content.
 
-**How do I delete my account and data?** In the app, go to Account → Delete account and confirm. It immediately and permanently deletes your saved sessions, notes, exported PDFs, kept audio and usage records, and removes your email and name from your account. You can also delete a single saved session in History. For anything else, such as feedback you sent us, email [{{CONTACT_EMAIL}}](mailto:{{CONTACT_EMAIL}}).
+**How do I delete my account and data?** In the app, go to Account → Delete account and confirm. It immediately and permanently removes your server account and usage data, the app's local data, and any synced iCloud data. You can also email [{{CONTACT_EMAIL}}](mailto:{{CONTACT_EMAIL}}).
 
-**How do I contact support?** Email [{{CONTACT_EMAIL}}](mailto:{{CONTACT_EMAIL}}). For how audio, text, and saved content are handled, read the [privacy policy](/privacy).
+**How do I contact support?** Email [{{CONTACT_EMAIL}}](mailto:{{CONTACT_EMAIL}}). For how recordings, text and saved content are handled, read the [privacy policy](/privacy).
 
 ## 中文
 
-Nodpilot 帮你在会议、课堂或现场问答中跟上内容，并保存笔记。本页回答 1.0 版本最常见的问题。
+NodPilot 帮你在会议、课堂或现场问答中跟上内容，并整理成笔记和报告。以下是关于 NodPilot 2.0 最常见的几个问题。
 
-**Nodpilot 能做什么？** 选择模式并点「开始」，就能在手机上看到字幕。你可以翻译听到的内容、写笔记，之后在「历史」中回看保存的场次。
+**NodPilot 能做什么？** 在 iPhone 上看实时双语字幕（iOS 26 或更高版本），用 Apple Watch 录音，并把一场内容立即整理成 AI 报告。你每天还有 120 分钟免费时长。
 
-**Nodpilot 什么时候使用麦克风？** 只有在你点「开始」后才会使用。如果场次已经开始，锁屏后仍可继续听写；设备上会显示一条本地提示，点按可返回应用。
+**什么时候使用麦克风？录音会上传吗？** 只有在你点「开始」后才会启用麦克风。录音只保存在你的 iPhone 上，不会上传。
 
-**转写和翻译在哪里运行？** iPhone 上，「听写」使用自动语言识别，所以音频会送到 AssemblyAI 进行云端转写。整场会话都走云端，不只是点「开始」的那一刻。「听写」里没有语言选择。「翻译」只有在「从」里选了具体语言（不是「自动」）、系统支持、且语言包已安装时才在本机转写；「从」是「自动」（即选项里的「自动识别」），或任一条件不满足时，「翻译」的音频也会送到 AssemblyAI。本机转写在会话中途出错，不会切换到云端；之后你用该语言开始的下一场会走 AssemblyAI。云端还用于生成摘要和现场问答的回答。你输入要翻译的文字，如果已安装本机语言包，就在本机翻译；否则会发送到我们的服务器，且不会保存到「历史」。「翻译」页里语音内容的翻译由我们服务器上使用的语言模型完成（见隐私政策）。
+**可选的 iCloud 同步如何工作？** iCloud 同步对每个账号默认关闭。如果你在「账户」设置里打开它，应用只同步文字转写和 AI 报告，并且只通过你个人的 Apple iCloud 私有数据库进行。录音从不同步。删除账号时，已同步的 iCloud 数据也会一并删除。
 
-**还有其他内容会发送到云端吗？** 会。摘要和现场问答的回答由语言模型在云端生成：场次的文字会发送到我们的服务器。登录后，你的笔记和保存的场次会保存在我们的服务器上，用于历史记录。保存的场次保留 30 天后删除。界面设置只保存在设备上。服务商和保存期限见[隐私政策](/privacy)。
+**每天免费时长如何计算？** 你每天有 120 分钟免费时长，在你 iPhone 的本地时间午夜重置。我们的服务器只保留使用计数——录音时长、录音标识和报告次数——不含会议内容。
 
-**如何删除账号和数据？** 在应用里进入「账户」→「删除账号」并确认。它会立即且永久删除你保存的场次、笔记、导出的 PDF、保留的音频和使用记录，并从账号中移除你的邮箱和姓名。你也可以在「历史」中删除单个保存的场次。其他内容（例如你发送给我们的反馈），请发邮件到 [{{CONTACT_EMAIL}}](mailto:{{CONTACT_EMAIL}})。
+**如何删除账号和数据？** 在应用里进入「账户」→「删除账号」并确认。它会立即且永久删除你在服务器上的账号和使用数据、应用的本地数据，以及已同步的 iCloud 数据。你也可以发邮件到 [{{CONTACT_EMAIL}}](mailto:{{CONTACT_EMAIL}})。
 
-**如何联系支持？** 发邮件到 [{{CONTACT_EMAIL}}](mailto:{{CONTACT_EMAIL}})。音频、文字和保存的内容如何处理，请阅读[隐私政策](/privacy)。
+**如何联系支持？** 发邮件到 [{{CONTACT_EMAIL}}](mailto:{{CONTACT_EMAIL}})。录音、文字和保存的内容如何处理，请阅读[隐私政策](/privacy)。

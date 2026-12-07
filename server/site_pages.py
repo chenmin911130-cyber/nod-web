@@ -338,7 +338,7 @@ def _nav_link(href: str, label: str, path: str) -> str:
 
 def _page(*, title: str, description: str, path: str, eyebrow: str, body: str) -> str:
     canonical = site_canonical_url(PUBLIC_URL, path)
-    title_tag = f"{title} — Nodpilot"
+    title_tag = f"{title} — NodPilot"
     return f"""<!doctype html>
 <html lang="en">
   <head>
@@ -406,7 +406,7 @@ def _page(*, title: str, description: str, path: str, eyebrow: str, body: str) -
 def privacy_page_html() -> str:
     return _page(
         title="Privacy Policy",
-        description="How the Nodpilot 1.0 app handles audio, text, and saved content.",
+        description="How the NodPilot app handles audio, text, and saved content.",
         path="/privacy",
         eyebrow="LEGAL",
         body=mark_chinese_section(render_markdown(_content("privacy.md"))),
@@ -416,7 +416,7 @@ def privacy_page_html() -> str:
 def support_page_html() -> str:
     return _page(
         title="Support",
-        description="Get help with Nodpilot 1.0 and read the answers to common questions.",
+        description="Get help with NodPilot and read the answers to common questions.",
         path="/support",
         eyebrow="SUPPORT",
         body=mark_chinese_section(render_markdown(_content("support.md"))),

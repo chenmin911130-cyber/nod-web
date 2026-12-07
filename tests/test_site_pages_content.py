@@ -39,6 +39,27 @@ ACCOUNT_LOG_SENTENCE_ZH = (
     "我们的服务器还会保留带有你账号 ID 的运行/操作日志，仅用于让应用正常运行和排查问题，绝不用于广告或跟踪。"
 )
 
+LEAKED_INTERNAL_TERMS = (
+    "assemblyai",
+    "elevenlabs",
+    "ollama",
+    "deepseek",
+    "api.deepseek.com",
+    "parallel",
+    "clerk",
+    "resend",
+    "cloudflare",
+    "openrouter",
+    "10 minutes",
+    "10 分钟",
+    "draft",
+    "aria",
+    "medical",
+    "health",
+    "健康",
+    "performance guarantees",
+)
+
 
 class ContentSyncTests(unittest.TestCase):
     def test_web_and_server_privacy_copy_match(self):
@@ -49,49 +70,23 @@ class ContentSyncTests(unittest.TestCase):
 
 
 class PrivacyCopyTests(unittest.TestCase):
-    def test_one_point_zero_facts_are_present_in_both_languages(self):
+    def test_two_point_zero_and_compliance_facts_present(self):
         required = (
-            "Last updated: 2026-12-06",
-            "AssemblyAI",
-            "DeepSeek",
-            "Ollama",
-            "ElevenLabs",
-            "Clerk",
-            "hello@nodpilot.com",
-            "under 13",
-            "stored on our servers",
-            "30 days",
-            "Delete account",
-            "我们的服务器上",
-            "删除账号",
-            "13 岁",
-            "本政策",
-            "说明",
-            "Limits",
-            "uses the microphone only after you tap Start",
-            "audio in Listen is sent to AssemblyAI for cloud transcription, because Listen uses automatic language detection",
-            "whole session",
-            "「听写」里没有语言选择",
-            "「听写」使用自动语言识别，所以音频会送到 AssemblyAI 进行云端转写",
-            "not saved to History",
-            "输入要翻译的文字",
-            "does not promise that audio or text is confined to the device",
-            "不承诺音频或文字只保留在设备上",
-        )
-        for page in (PRIVACY_RENDERED, privacy_page_html()):
-            for phrase in required:
-                self.assertIn(phrase, page)
-
-    def test_two_point_zero_facts_are_present_in_both_languages(self):
-        required = (
+            "Last updated: 2026-12-07",
             "Recordings stay on your iPhone and are never uploaded",
             "录音只保存在你的 iPhone 上，不会上传",
-            "Apple Watch recordings go straight from your Apple Watch to your iPhone",
-            "Apple Watch 上的录音通过 Apple 的手表连接直接传到你的 iPhone",
             "Our servers do not keep that transcript or the report",
             "我们的服务器不保存这些转写文字和报告",
-            "cross-border transfer",
-            "跨境传输",
+            "iCloud",
+            "120",
+            "cross-border",
+            "跨境",
+            "Delete account",
+            "删除账号",
+            "under 13",
+            "13 岁",
+            "hello@nodpilot.com",
+            "mailto:hello@nodpilot.com",
         )
         for page in (PRIVACY_RENDERED, privacy_page_html()):
             for phrase in required:
@@ -106,34 +101,10 @@ class PrivacyCopyTests(unittest.TestCase):
         self.assertIn("mailto:hello@nodpilot.com", html)
         self.assertNotIn("someone@else.test", html)
 
-    def test_review_and_unsupported_material_is_absent(self):
-        for page in (PRIVACY_RENDERED, privacy_page_html()):
+    def test_internal_tech_stack_and_forbidden_terms_absent(self):
+        for page in (privacy_page_html(), support_page_html()):
             lowered = page.lower()
-            for forbidden in (
-                "draft",
-                "aria",
-                "本草案",
-                "(draft)",
-                "openrouter",
-                "live activity",
-                "keep recording",
-                "medical",
-                "free public testing",
-                "stays on the device only",
-                "mixed chinese and english",
-                "listen (dictation)",
-                "listen（听写）",
-                "listen 里没有语言选择",
-                "delete stored history from account",
-                "账户页删除已存储的历史",
-                "transcription runs on the device by default",
-                "转写默认在本机完成",
-                "switches to cloud transcription automatically",
-                "会自动改用云端转写",
-                "health",
-                "健康",
-                "performance guarantees",
-            ):
+            for forbidden in LEAKED_INTERNAL_TERMS:
                 self.assertNotIn(forbidden, lowered)
 
 
@@ -157,42 +128,46 @@ class AccountLogCopyTests(unittest.TestCase):
 
 
 class SupportCopyTests(unittest.TestCase):
-    def test_support_faq_is_bilingual_and_has_the_contact_email(self):
+    def test_support_faq_is_bilingual_and_has_contact_and_privacy_link(self):
+        required = (
+            "What can I do with NodPilot?",
+            "NodPilot 能做什么",
+            "iCloud",
+            "120",
+            "Delete account",
+            "删除账号",
+            "hello@nodpilot.com",
+            "mailto:hello@nodpilot.com",
+        )
         for page in (SUPPORT_RENDERED, support_page_html()):
-            self.assertIn("What can I do with Nodpilot?", page)
-            self.assertIn("Nodpilot 能做什么？", page)
-            self.assertIn("How do I delete my account and data?", page)
-            self.assertIn("如何删除账号和数据", page)
-            self.assertIn("stored on our servers for History", page)
-            self.assertIn(
-                "登录后，你的笔记和保存的场次会保存在我们的服务器上，用于历史记录", page
-            )
-            self.assertIn("not saved to History", page)
-            self.assertIn("hello@nodpilot.com", page)
-            self.assertIn("mailto:hello@nodpilot.com", page)
+            for phrase in required:
+                self.assertIn(phrase, page)
         self.assertIn('href="/privacy"', support_page_html())
 
-    def test_support_does_not_mention_unshipped_or_untrue_features(self):
+    def test_support_does_not_mention_internal_vendors_or_untrue_features(self):
         for page in (SUPPORT_RENDERED, support_page_html()):
             lowered = page.lower()
             for forbidden in (
-                "watch",
-                "live activity",
-                "push notification",
+                "assemblyai",
+                "elevenlabs",
+                "ollama",
+                "deepseek",
+                "api.deepseek.com",
+                "parallel",
+                "clerk",
+                "resend",
+                "cloudflare",
+                "openrouter",
+                "logs",
+                "日志",
+                "draft",
                 "medical",
-                "health-related",
-                "健康相关",
-                "is nodpilot for health-related use",
                 "health",
                 "健康",
                 "performance guarantees",
-                "keep recording",
-                "openrouter",
                 "windows",
                 "zoom",
                 "teams",
-                "accuracy",
-                "draft",
             ):
                 self.assertNotIn(forbidden, lowered)
 
@@ -291,17 +266,17 @@ class BilingualLangAttributeTests(unittest.TestCase):
     def test_privacy_marks_only_the_chinese_half(self):
         self._assert_chinese_half_is_marked(
             privacy_page_html(),
-            zh_text="「听写」里没有语言选择",
+            zh_text="录音只保存在你的 iPhone 上，不会上传",
             english_heading="<h2>English</h2>",
-            english_text="Listen has no language picker",
+            english_text="Recordings stay on your iPhone and are never uploaded",
         )
 
     def test_support_marks_only_the_chinese_half(self):
         self._assert_chinese_half_is_marked(
             support_page_html(),
-            zh_text="Nodpilot 能做什么？",
+            zh_text="NodPilot 能做什么",
             english_heading="<h2>English</h2>",
-            english_text="What can I do with Nodpilot?",
+            english_text="What can I do with NodPilot?",
         )
 
 
