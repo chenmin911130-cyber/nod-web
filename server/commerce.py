@@ -674,6 +674,16 @@ def consent(body: ConsentIn, user: User = Depends(current_user)):
     return {"ok": True, "consent": True}
 
 
+@router.delete("/api/me/consent")
+def revoke_consent(user: User = Depends(current_user)):
+    """Withdraw AI processing consent; local recording keeps working."""
+    with db_session() as db:
+        row = db.get(User, user.id)
+        if row:
+            row.recording_consent_at = None
+    return {"ok": True, "consent": False}
+
+
 ALLOWED_EVENTS = {
     "cta_hero_start",
     "cta_google",
