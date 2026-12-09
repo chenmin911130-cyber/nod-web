@@ -71,6 +71,7 @@ from server.ollama_llm import (
     OLLAMA_NOTES_MIN_ATTEMPT_S,
     OLLAMA_STREAM_DEFAULT_READ_S,
     OLLAMA_STREAM_TRANSLATE_READ_S,
+    OLLAMA_WEB_TOOL_DEFAULT_MODES,
     OLLAMA_WEB_TOOL_MODES,
     HttpAbortController,
     WallClockWatchdog,
@@ -2233,6 +2234,7 @@ class Pipeline:
         retry_of: str = "",
         search_text: str | None = None,
         submit_id: str = "",
+        web_search: bool | None = None,
     ) -> None:
         t = (question or "").strip()
         self._heard_lang = _normalize_stt_lang(heard_lang)
@@ -2389,11 +2391,17 @@ class Pipeline:
                 else:
                     # Ollama first, DeepSeek (session client) before the first token.
                     # Web search for Q&A text only — never translation, notes or
-                    # image questions.
+                    # image questions. Explicit `web_search` overrides mode defaults;
+                    # otherwise `listen_ask` stays direct-stream for low latency.
+                    use_web_tools = mode in OLLAMA_WEB_TOOL_MODES and (
+                        bool(web_search)
+                        if web_search is not None
+                        else mode in OLLAMA_WEB_TOOL_DEFAULT_MODES
+                    )
                     stream = chat_completions_with_ollama_fallback(
                         kwargs=(
                             {**kwargs, "ollama_web_tools": True}
-                            if mode in OLLAMA_WEB_TOOL_MODES
+                            if use_web_tools
                             else kwargs
                         ),
                         ollama_timeout=(
@@ -3604,7 +3612,7 @@ class Session:
         self._busy_lock = threading.Lock()
         self._busy_token: object | None = None
         self._pending_q: collections.deque[tuple[str, str | None, str, int, bool, str]] = collections.deque(maxlen=8)
-        self._pending_asks: list[tuple[str, str, Any, bool, str, str, dict | None]] = []
+        self._pending_asks: list[tuple[Any, ...]] = []
         self._pending_wait: tuple[str | None, float, str | None] = (None, 0.0, None)
         # Live Q&A semantic buffer (issue #191). Consecutive finals accumulate by
         # STT turn identity; the model judges completeness. None of this touches
@@ -4328,6 +4336,7 @@ class Session:
             # snapshot; reading the session switch instead would let a toggle
             # flipped during the send change a question already on its way.
             sent_think = msg.get("think")
+            sent_web_search = msg.get("web_search")
             self.ask(
                 msg.get("text", ""),
                 files,
@@ -4336,6 +4345,7 @@ class Session:
                 retry_of=str(msg.get("retry_of") or ""),
                 submit_id=str(msg.get("submit_id") or ""),
                 usage=msg.get("usage") if isinstance(msg.get("usage"), dict) else None,
+                web_search=sent_web_search if isinstance(sent_web_search, bool) else None,
             )
         elif mtype == "set_workspace":
             self.set_workspace(msg.get("mode") or "interview", msg.get("scene"), msg.get("speakers_expected"))
@@ -8120,12 +8130,17 @@ class Session:
         # generation, no matter which path (ask, manual, interview voice)
         # held the busy flag — otherwise they sit until the next question.
         if self._pending_asks:
-            nxt, md, fl, th, ro, sid, us = self._pending_asks.pop(0)
+            item = self._pending_asks.pop(0)
+            nxt, md, fl, th, ro, sid, us = item[:7]
+            ws = item[7] if len(item) > 7 else None
             # #182: re-submit with the Think value (and the submit identity) the item
             # was QUEUED with, not whatever the switch says now. F3: `usage` rides
             # along too, so a recording charged before it was queued is still let
             # through after the requeue instead of being refused as over the limit.
-            self.ask(nxt, fl, md, think=th, retry_of=ro, submit_id=sid, usage=us)
+            if ws is None:
+                self.ask(nxt, fl, md, think=th, retry_of=ro, submit_id=sid, usage=us)
+            else:
+                self.ask(nxt, fl, md, think=th, retry_of=ro, submit_id=sid, usage=us, web_search=ws)
 
     def ask(
         self,
@@ -8137,6 +8152,7 @@ class Session:
         submit_id: str = "",
         retry_of: str = "",
         usage: dict | None = None,
+        web_search: bool | None = None,
     ) -> None:
         # #182: snapshot the session's Think value once, at submit. An explicit
         # `think` — the value the client froze at the moment the user submitted, or
@@ -8206,11 +8222,11 @@ class Session:
         tok = self._claim_busy()
         if not tok:
             if mode == "ask" and self._workspace == "interview":
-                self._pending_asks.append((user_text, mode, files, think_flag, retry_of, submit_id, usage))
+                self._pending_asks.append((user_text, mode, files, think_flag, retry_of, submit_id, usage, web_search))
                 self.emit({"type": "status", "text": "Question queued · answering the previous one"})
                 return
             if mode in ("translate", "notes", "listen_ask", "file_ask"):
-                self._pending_asks.append((user_text, mode, files, think_flag, retry_of, submit_id, usage))
+                self._pending_asks.append((user_text, mode, files, think_flag, retry_of, submit_id, usage, web_search))
                 return
             self.emit({"type": "status", "text": "Still working, please wait"})
             self.emit({"type": "done", "id": "", "stt": 0, "llm": 0, "ok": False})
@@ -8249,6 +8265,7 @@ class Session:
                     # prompt the model reads, which begins with the attachment body.
                     search_text=user_text,
                     submit_id=submit_id,
+                    web_search=web_search,
                 )
             finally:
                 if self._busy_token is tok:

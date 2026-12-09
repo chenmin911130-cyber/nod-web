@@ -462,6 +462,43 @@ class AppRoutingTests(unittest.TestCase):
             ollama_llm.OLLAMA_STREAM_DEFAULT_READ_S,
         )
 
+    def test_ask_respects_explicit_web_search_false(self):
+        events = []
+        pipe = self._pipeline(events)
+        with mock.patch(
+            "server.app.chat_completions_with_ollama_fallback",
+            return_value=self._chunks(["fast answer"]),
+        ) as ollama:
+            pipe.process_text("Explain eventual consistency", "ask", web_search=False)
+        self.assertNotIn("ollama_web_tools", ollama.call_args.kwargs["kwargs"])
+
+    def test_listen_ask_defaults_offline_and_allows_opt_in_web_search(self):
+        events = []
+        pipe = self._pipeline(events)
+        with mock.patch(
+            "server.app.chat_completions_with_ollama_fallback",
+            return_value=self._chunks(["fast"]),
+        ) as ollama:
+            pipe.process_text("Explain the last point", "listen_ask")
+        self.assertNotIn("ollama_web_tools", ollama.call_args.kwargs["kwargs"])
+
+        with mock.patch(
+            "server.app.chat_completions_with_ollama_fallback",
+            return_value=self._chunks(["live"]),
+        ) as ollama:
+            pipe.process_text("Latest Fed rate?", "listen_ask", web_search=True)
+        self.assertTrue(ollama.call_args.kwargs["kwargs"]["ollama_web_tools"])
+
+    def test_translate_never_enables_web_tools_even_when_requested(self):
+        events = []
+        pipe = self._pipeline(events)
+        with mock.patch(
+            "server.app.chat_completions_with_ollama_fallback",
+            return_value=self._chunks(["hola"]),
+        ) as ollama:
+            pipe.process_text("Translate to Spanish.\nHello", "translate", web_search=True)
+        self.assertNotIn("ollama_web_tools", ollama.call_args.kwargs["kwargs"])
+
     def test_image_question_skips_ollama_and_uses_session_client(self):
         events = []
         pipe = self._pipeline(events)

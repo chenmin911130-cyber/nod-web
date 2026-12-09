@@ -54,6 +54,9 @@ OLLAMA_WEB_SEARCH_DEFAULT_MAX_RESULTS = 3
 
 # Ask-type modes that may use the Ollama web_search tool; translate and notes never do.
 OLLAMA_WEB_TOOL_MODES = frozenset({"ask", "file_ask", "listen_ask"})
+# Modes that enable Ollama web_search by default when the client omits `web_search`.
+# `listen_ask` defaults to direct streaming (~0.7s TTFT) unless the client opts in.
+OLLAMA_WEB_TOOL_DEFAULT_MODES = frozenset({"ask", "file_ask"})
 
 OLLAMA_WEB_TOOLS_SYSTEM_HINT = (
     "Web search policy: call web_search ONLY when the question needs current or latest "
