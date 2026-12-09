@@ -4,9 +4,9 @@ Last updated: 2026-12-09
 
 **NodPilot 2.0 for iPhone and Apple Watch (iOS 26 or later).** Recordings stay on your iPhone and are never uploaded. Speech is transcribed on your iPhone, and translation runs on the device as well (iOS 26 or later required). Recordings you make on Apple Watch transfer directly from Apple Watch to your iPhone through Apple's Watch connection, not through our servers.
 
-**AI reports and Analyze Q&A.** In the app, recordings stay on your iPhone and the audio is never uploaded: speech transcription and translation run on the device. Only after you give explicit permission in the app, and only when you use AI reports or Live Analyze Q&A, we send the text transcript, the questions you type and your meeting notes to our AI language model providers — Ollama, which hosts DeepSeek language models and also runs optional Ollama Web Search only when you turn Web Search on, and DeepSeek (its API, used as a fallback) — solely to write the report and answer your questions. That processing happens outside your region, so the text is a cross-border transfer for that purpose only. Our servers do not keep that transcript or the report: the result is returned to the app and stays on your iPhone. You can decline that permission, or revoke it at any time in Account → Privacy, and keep using local recording, transcription and translation.
+**AI reports and Analyze Q&A.** In the app, recordings stay on your iPhone and the audio is never uploaded: speech transcription and translation run on the device. Only after you give explicit permission in the app, and only when you use AI reports, Live Analyze Q&A or optional Web Search, we send the text transcript, the questions you enter and your meeting notes to our AI language model provider — Ollama API, a cloud AI service operated by Ollama — solely to write the report, answer your questions and run a search you asked for. That processing happens outside your region, so the text is a cross-border transfer for that purpose only. Our servers do not keep that transcript or the report: the result is returned to the app and stays on your iPhone. You can decline that permission, or revoke it at any time in Account → Privacy, and keep using local recording, transcription and translation.
 
-**Web workspace at nodpilot.com.** A browser cannot transcribe on your device, so the web workspace uses named services instead. Speech transcription is done by AssemblyAI. AI summaries, Q&A and translation are done by Ollama, which hosts DeepSeek language models, with DeepSeek's own API as a fallback. Optional voice playback is done by ElevenLabs, and only if you turn it on. Optional web research in Think mode is done by Parallel, and only when you run that research.
+**Web workspace at nodpilot.com.** A browser cannot transcribe on your device, so the web workspace sends what you record or type there to Ollama API to be transcribed, summarised, translated and answered. It reaches the same cloud AI service the app uses, and only when you start that work.
 
 **Optional iCloud sync.** iCloud sync is off by default for every account. If you turn it on in Account settings, the app syncs your text transcripts and AI reports only, and only through your personal Apple iCloud Private Database. Audio recordings are never synced. The data lives in your own iCloud account, and deleting your NodPilot account also deletes the synced iCloud data.
 
@@ -14,11 +14,7 @@ Last updated: 2026-12-09
 
 **Third-party services we use.** These providers process data on our behalf so the app and the website can work. We collect that data only from what you do while you use a feature — never in the background and never from other apps — and we use it only to provide that feature. Every third-party AI provider is contractually required to provide the same or equal protection of your data as described in this privacy policy, and none of these providers uses your data for advertising.
 
-- Ollama (hosting DeepSeek language models): receives the text transcript, the questions you type, your meeting notes and the report text — never your audio — to write reports and answer questions; it also runs Ollama Web Search only when you turn Web Search on.
-- DeepSeek: receives the same text for the same purpose, as a fallback when Ollama is unavailable.
-- AssemblyAI: receives the audio you record in the web workspace and returns its transcript, so that workspace can transcribe.
-- ElevenLabs: receives the text you ask it to read, only if you use optional voice playback, and returns the audio.
-- Parallel: receives your research query, only if you run optional web research in Think mode, and returns search results.
+- Ollama API (a cloud AI service operated by Ollama): receives the text transcript, the questions you enter, your meeting notes and the report text — never your audio — to write reports, answer questions, translate, and run a web search only when you turn Web Search on.
 - Sign-in and email delivery services: Sign in with Apple, Google sign-in and email verification codes.
 - Cloud hosting and network infrastructure: the servers and network that run the app and deliver the website.
 - Apple iCloud Private Database: used only if you turn on optional iCloud sync.
@@ -41,9 +37,9 @@ Each provider handles data under its own terms, and we send only what the featur
 
 **NodPilot 2.0 iPhone 与 Apple Watch 版（iOS 26 或更高版本）。** 录音只保存在你的 iPhone 上，不会上传。语音在你的 iPhone 本机转写，翻译同样在本机完成（需要 iOS 26 或更高版本）。你在 Apple Watch 上的录音，通过 Apple 的手表连接直接从 Apple Watch 传到你的 iPhone，不经过我们的服务器。
 
-**AI 报告与「分析」问答。** 在应用内，录音只保存在你的 iPhone 上，音频绝不上传：语音转写和翻译都在本机完成。只有在你于应用内明确授权后、并且只有你使用 AI 报告或「分析」实时问答时，我们才会把文字转写、你输入的问题和会议笔记发送给我们的 AI 语言模型服务商——Ollama（承载 DeepSeek 语言模型；只有你打开联网搜索时才额外调用 Ollama Web Search）以及 DeepSeek（其 API，作为备用）——仅用于撰写报告和回答你的问题。处理地点不在你所在地区，因此文字会为这一目的跨境传输。我们的服务器不保存这些转写文字和报告：结果返回应用后保存在你的 iPhone 上。你可以拒绝这项授权，也可以随时在「账户」→「隐私」中撤回授权，并继续使用本机录音、转写和翻译。
+**AI 报告与「分析」问答。** 在应用内，录音只保存在你的 iPhone 上，音频绝不上传：语音转写和翻译都在本机完成。只有在你于应用内明确授权后、并且只有你使用 AI 报告、「分析」实时问答或可选的联网搜索时，我们才会把文字转写、你输入的问题和会议笔记发送给我们的 AI 语言模型服务商——Ollama API，即由 Ollama 运营的云端 AI 服务——仅用于撰写报告、回答你的问题和执行你发起的搜索。处理地点不在你所在地区，因此文字会为这一目的跨境传输。我们的服务器不保存这些转写文字和报告：结果返回应用后保存在你的 iPhone 上。你可以拒绝这项授权，也可以随时在「账户」→「隐私」中撤回授权，并继续使用本机录音、转写和翻译。
 
-**网页版工作区（nodpilot.com）。** 浏览器无法在你本机完成转写，因此网页版工作区使用下列具名服务：语音转写由 AssemblyAI 完成；AI 摘要、问答和翻译由 Ollama（承载 DeepSeek 语言模型）完成，不可用时由 DeepSeek 自己的 API 兜底；可选的语音播报由 ElevenLabs 完成，且只有你打开时才会使用；「思考」模式中可选的联网调研由 Parallel 完成，且只在你发起该调研时才会使用。
+**网页版工作区（nodpilot.com）。** 浏览器无法在你本机完成转写，因此网页版工作区会把你录制或输入的内容发送给 Ollama API，用于转写、摘要、翻译和问答。它使用的是与应用相同的云端 AI 服务，并且只在你发起时才会发生。
 
 **可选的 iCloud 同步。** iCloud 同步对每个账号默认关闭。如果你在「账户」设置里打开它，应用只同步文字转写和 AI 报告，并且只通过你个人的 Apple iCloud 私有数据库进行。录音从不同步。这些数据存放在你自己的 iCloud 账号里；删除 NodPilot 账号时，已同步的 iCloud 数据也会一并删除。
 
@@ -51,11 +47,7 @@ Each provider handles data under its own terms, and we send only what the featur
 
 **我们使用的第三方服务。** 以下服务商代表我们处理数据，用于让应用和网站正常运行。我们只从你在使用某项功能时的操作中收集这些数据——绝不在后台收集，也绝不从其他应用收集——并且只用于提供该功能。每一家第三方 AI 服务商都被要求对我们的用户数据提供与本隐私政策所述同等或相同的保护，并且没有任何一家会把你的数据用于广告。
 
-- Ollama（承载 DeepSeek 语言模型）：为撰写报告与回答问题，接收文字转写、你输入的问题、会议笔记和报告文本，绝不会收到音频；只有你打开联网搜索时，才额外执行 Ollama Web Search。
-- DeepSeek：出于同一目的接收同样的文字，在 Ollama 不可用时作为备用。
-- AssemblyAI：接收你在网页版工作区录制的音频并返回转写结果，使网页版能够转写。
-- ElevenLabs：只有你使用可选的语音播报时，才接收你让它朗读的文字，并返回音频。
-- Parallel：只有你发起「思考」模式中可选的联网调研时，才接收你的调研问题，并返回搜索结果。
+- Ollama API（由 Ollama 运营的云端 AI 服务）：为撰写报告、回答问题、翻译以及在你打开联网搜索时执行搜索，接收文字转写、你输入的问题、会议笔记和报告文本，绝不会收到音频。
 - 登录与邮件发送服务：通过 Apple 登录、Google 登录和邮箱验证码。
 - 云托管与网络基础设施：运行应用、提供网站的服务器与网络。
 - Apple iCloud 私有数据库：仅在你打开可选的 iCloud 同步时使用。

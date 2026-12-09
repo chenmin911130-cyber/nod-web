@@ -39,10 +39,16 @@ ACCOUNT_LOG_SENTENCE_ZH = (
     "我们的服务器还会保留带有你账号 ID 的运行/操作日志，仅用于让应用正常运行和排查问题，绝不用于广告或跟踪。"
 )
 
-# Third-party AI vendors are now disclosed on /privacy (Apple 5.1.1(i)/5.1.2(i)),
-# so only genuinely non-AI internals stay forbidden there. `support.md` must not
-# name any vendor at all — that list lives in SupportCopyTests.
+# /privacy names exactly one third-party AI provider — Ollama API (Apple
+# 5.1.1(i)/5.1.2(i)). Every other vendor stays undisclosed, and the same list
+# must never appear on /support.
+REQUIRED_AI_PROVIDER = "Ollama API"
+
 LEAKED_INTERNAL_TERMS = (
+    "deepseek",
+    "assemblyai",
+    "elevenlabs",
+    "parallel",
     "api.deepseek.com",
     "clerk",
     "resend",
@@ -57,8 +63,6 @@ LEAKED_INTERNAL_TERMS = (
     "健康",
     "performance guarantees",
 )
-
-THIRD_PARTY_AI_PROVIDERS = ("Ollama", "DeepSeek", "AssemblyAI", "ElevenLabs", "Parallel")
 
 
 class ContentSyncTests(unittest.TestCase):
@@ -107,10 +111,9 @@ class PrivacyCopyTests(unittest.TestCase):
             for forbidden in LEAKED_INTERNAL_TERMS:
                 self.assertNotIn(forbidden, lowered)
 
-    def test_privacy_names_every_third_party_ai_provider(self):
-        for page in (PRIVACY_RENDERED, privacy_page_html()):
-            for provider in THIRD_PARTY_AI_PROVIDERS:
-                self.assertIn(provider, page)
+    def test_privacy_names_the_ollama_api_provider(self):
+        for page in (PRIVACY_RENDERED, privacy_page_html(), _ts_template("PRIVACY_POLICY")):
+            self.assertIn(REQUIRED_AI_PROVIDER, page)
 
     def test_privacy_discloses_equal_protection_and_no_advertising(self):
         disclosure_en = (
