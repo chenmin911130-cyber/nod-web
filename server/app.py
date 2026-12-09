@@ -71,6 +71,7 @@ from server.ollama_llm import (
     OLLAMA_NOTES_MIN_ATTEMPT_S,
     OLLAMA_STREAM_DEFAULT_READ_S,
     OLLAMA_STREAM_TRANSLATE_READ_S,
+    OLLAMA_WEB_TOOL_DEFAULT_MODES,
     OLLAMA_WEB_TOOL_MODES,
     HttpAbortController,
     WallClockWatchdog,
@@ -1798,7 +1799,14 @@ class Pipeline:
         last["content"] = parts
         return [*messages[:-1], last]
 
-    def _build_messages(self, question: str, mode: str = "auto", *, evidence: str = "") -> list[dict]:
+    def _build_messages(
+        self,
+        question: str,
+        mode: str = "auto",
+        *,
+        evidence: str = "",
+        web_search: bool = False,
+    ) -> list[dict]:
         bilingual = self._bilingual_from_tag(question)
         out_lang = self._out_lang_from_tag(question)
         out_rule = self._output_lang_rule(out_lang, bilingual)
@@ -1857,8 +1865,12 @@ class Pipeline:
                         "Answer their question clearly and briefly.\n"
                         "Use the transcript when it helps. If it is empty or silent on the topic, say so, then answer from general knowledge if the question allows it.\n"
                         "Do not invent quotes, names, numbers, or decisions that were not said.\n"
-                        "If the question needs current information beyond the transcript, say you cannot check live sources, then answer what you can.\n"
-                        "4-10 short sentences or bullets. No preamble.\n"
+                        + (
+                            "Live web search is enabled: use fresh web search results for current facts (weather, news, prices, dates) and cite the source name or URL in plain text.\n"
+                            if web_search
+                            else "If the question needs current information beyond the transcript, say you cannot check live sources, then answer what you can.\n"
+                        )
+                        + "4-10 short sentences or bullets. No preamble.\n"
                         + PLAIN_TEXT_OUTPUT_RULE
                         + out_rule
                     ),
@@ -2122,6 +2134,11 @@ class Pipeline:
                     _close_llm_stream(stream)
                 continue
 
+            # Apple 5.1.2(i): native iOS 2.0 sessions disclose Ollama API only — fail
+            # closed instead of silently forwarding transcripts to DeepSeek direct API.
+            if getattr(self, "_no_server_history", False):
+                break
+
             # DeepSeek leg: its own wall-clock budget, independent of the 10 s
             # Ollama deadline, so a valid stream is never cut by that deadline.
             deepseek_tried = True
@@ -2233,6 +2250,7 @@ class Pipeline:
         retry_of: str = "",
         search_text: str | None = None,
         submit_id: str = "",
+        web_search: bool | None = None,
     ) -> None:
         t = (question or "").strip()
         self._heard_lang = _normalize_stt_lang(heard_lang)
@@ -2331,7 +2349,15 @@ class Pipeline:
                 qid, seq, think_decision, think_outcome.status, len(think_outcome.results),
                 int((time.time() - started_lookup) * 1000), think_outcome.error or "-",
             )
-        messages = self._with_images(self._build_messages(t, mode, evidence=evidence), images)
+        use_web_tools = mode in OLLAMA_WEB_TOOL_MODES and (
+            bool(web_search)
+            if web_search is not None
+            else mode in OLLAMA_WEB_TOOL_DEFAULT_MODES
+        )
+        messages = self._with_images(
+            self._build_messages(t, mode, evidence=evidence, web_search=use_web_tools),
+            images,
+        )
         # #182: a Think answer is pinned to DeepSeek direct; every other answer keeps
         # the session's own provider/model.
         answer_client, model, think_pinned = self._answer_target(think=think, images=images)
@@ -2389,19 +2415,33 @@ class Pipeline:
                 else:
                     # Ollama first, DeepSeek (session client) before the first token.
                     # Web search for Q&A text only — never translation, notes or
-                    # image questions.
+                    # image questions. Explicit `web_search=True` forces a live
+                    # web_search call with today's UTC date and cited results.
+                    ollama_kwargs = (
+                        {
+                            **kwargs,
+                            "ollama_web_tools": True,
+                            **({"ollama_web_tools_force": True} if web_search is True else {}),
+                        }
+                        if use_web_tools
+                        else kwargs
+                    )
+                    # Apple 5.1.2(i): native iOS 2.0 sessions (`_no_server_history=True`)
+                    # disclose Ollama API only, so fail closed instead of falling back
+                    # to an undisclosed third-party API.
+                    ollama_only = bool(getattr(self, "_no_server_history", False))
                     stream = chat_completions_with_ollama_fallback(
-                        kwargs=(
-                            {**kwargs, "ollama_web_tools": True}
-                            if mode in OLLAMA_WEB_TOOL_MODES
-                            else kwargs
-                        ),
+                        kwargs=ollama_kwargs,
                         ollama_timeout=(
                             OLLAMA_STREAM_TRANSLATE_READ_S
                             if mode == "translate"
                             else OLLAMA_STREAM_DEFAULT_READ_S
                         ),
-                        fallback=lambda: answer_client.chat.completions.create(**kwargs),
+                        fallback=(
+                            None
+                            if ollama_only
+                            else (lambda: answer_client.chat.completions.create(**kwargs))
+                        ),
                     )
                 with self._stream_lock():
                     self._stream = stream
@@ -3604,7 +3644,7 @@ class Session:
         self._busy_lock = threading.Lock()
         self._busy_token: object | None = None
         self._pending_q: collections.deque[tuple[str, str | None, str, int, bool, str]] = collections.deque(maxlen=8)
-        self._pending_asks: list[tuple[str, str, Any, bool, str, str, dict | None]] = []
+        self._pending_asks: list[tuple[Any, ...]] = []
         self._pending_wait: tuple[str | None, float, str | None] = (None, 0.0, None)
         # Live Q&A semantic buffer (issue #191). Consecutive finals accumulate by
         # STT turn identity; the model judges completeness. None of this touches
@@ -4328,6 +4368,7 @@ class Session:
             # snapshot; reading the session switch instead would let a toggle
             # flipped during the send change a question already on its way.
             sent_think = msg.get("think")
+            sent_web_search = msg.get("web_search")
             self.ask(
                 msg.get("text", ""),
                 files,
@@ -4336,6 +4377,7 @@ class Session:
                 retry_of=str(msg.get("retry_of") or ""),
                 submit_id=str(msg.get("submit_id") or ""),
                 usage=msg.get("usage") if isinstance(msg.get("usage"), dict) else None,
+                web_search=sent_web_search if isinstance(sent_web_search, bool) else None,
             )
         elif mtype == "set_workspace":
             self.set_workspace(msg.get("mode") or "interview", msg.get("scene"), msg.get("speakers_expected"))
@@ -8120,12 +8162,17 @@ class Session:
         # generation, no matter which path (ask, manual, interview voice)
         # held the busy flag — otherwise they sit until the next question.
         if self._pending_asks:
-            nxt, md, fl, th, ro, sid, us = self._pending_asks.pop(0)
+            item = self._pending_asks.pop(0)
+            nxt, md, fl, th, ro, sid, us = item[:7]
+            ws = item[7] if len(item) > 7 else None
             # #182: re-submit with the Think value (and the submit identity) the item
             # was QUEUED with, not whatever the switch says now. F3: `usage` rides
             # along too, so a recording charged before it was queued is still let
             # through after the requeue instead of being refused as over the limit.
-            self.ask(nxt, fl, md, think=th, retry_of=ro, submit_id=sid, usage=us)
+            if ws is None:
+                self.ask(nxt, fl, md, think=th, retry_of=ro, submit_id=sid, usage=us)
+            else:
+                self.ask(nxt, fl, md, think=th, retry_of=ro, submit_id=sid, usage=us, web_search=ws)
 
     def ask(
         self,
@@ -8137,6 +8184,7 @@ class Session:
         submit_id: str = "",
         retry_of: str = "",
         usage: dict | None = None,
+        web_search: bool | None = None,
     ) -> None:
         # #182: snapshot the session's Think value once, at submit. An explicit
         # `think` — the value the client froze at the moment the user submitted, or
@@ -8206,11 +8254,11 @@ class Session:
         tok = self._claim_busy()
         if not tok:
             if mode == "ask" and self._workspace == "interview":
-                self._pending_asks.append((user_text, mode, files, think_flag, retry_of, submit_id, usage))
+                self._pending_asks.append((user_text, mode, files, think_flag, retry_of, submit_id, usage, web_search))
                 self.emit({"type": "status", "text": "Question queued · answering the previous one"})
                 return
             if mode in ("translate", "notes", "listen_ask", "file_ask"):
-                self._pending_asks.append((user_text, mode, files, think_flag, retry_of, submit_id, usage))
+                self._pending_asks.append((user_text, mode, files, think_flag, retry_of, submit_id, usage, web_search))
                 return
             self.emit({"type": "status", "text": "Still working, please wait"})
             self.emit({"type": "done", "id": "", "stt": 0, "llm": 0, "ok": False})
@@ -8249,6 +8297,7 @@ class Session:
                     # prompt the model reads, which begins with the attachment body.
                     search_text=user_text,
                     submit_id=submit_id,
+                    web_search=web_search,
                 )
             finally:
                 if self._busy_token is tok:

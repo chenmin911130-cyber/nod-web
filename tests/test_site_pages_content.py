@@ -39,13 +39,17 @@ ACCOUNT_LOG_SENTENCE_ZH = (
     "我们的服务器还会保留带有你账号 ID 的运行/操作日志，仅用于让应用正常运行和排查问题，绝不用于广告或跟踪。"
 )
 
+# /privacy names exactly one third-party AI provider — Ollama API (Apple
+# 5.1.1(i)/5.1.2(i)). Every other vendor stays undisclosed, and the same list
+# must never appear on /support.
+REQUIRED_AI_PROVIDER = "Ollama API"
+
 LEAKED_INTERNAL_TERMS = (
+    "deepseek",
     "assemblyai",
     "elevenlabs",
-    "ollama",
-    "deepseek",
-    "api.deepseek.com",
     "parallel",
+    "api.deepseek.com",
     "clerk",
     "resend",
     "cloudflare",
@@ -72,7 +76,7 @@ class ContentSyncTests(unittest.TestCase):
 class PrivacyCopyTests(unittest.TestCase):
     def test_two_point_zero_and_compliance_facts_present(self):
         required = (
-            "Last updated: 2026-12-07",
+            "Last updated: 2026-12-09",
             "Recordings stay on your iPhone and are never uploaded",
             "录音只保存在你的 iPhone 上，不会上传",
             "Our servers do not keep that transcript or the report",
@@ -106,6 +110,35 @@ class PrivacyCopyTests(unittest.TestCase):
             lowered = page.lower()
             for forbidden in LEAKED_INTERNAL_TERMS:
                 self.assertNotIn(forbidden, lowered)
+
+    def test_privacy_names_the_ollama_api_provider(self):
+        for page in (PRIVACY_RENDERED, privacy_page_html(), _ts_template("PRIVACY_POLICY")):
+            self.assertIn(REQUIRED_AI_PROVIDER, page)
+
+    def test_privacy_discloses_equal_protection_and_no_advertising(self):
+        disclosure_en = (
+            "Every third-party AI provider is contractually required to provide the same or "
+            "equal protection of your data as described in this privacy policy, and none of "
+            "these providers uses your data for advertising."
+        )
+        disclosure_zh = (
+            "每一家第三方 AI 服务商都被要求对我们的用户数据提供与本隐私政策所述同等或相同的保护，"
+            "并且没有任何一家会把你的数据用于广告。"
+        )
+        for statement in (disclosure_en, disclosure_zh):
+            for page in (PRIVACY_RENDERED, privacy_page_html(), _ts_template("PRIVACY_POLICY")):
+                self.assertIn(statement, page)
+
+    def test_privacy_discloses_in_app_permission_and_revocation(self):
+        required = (
+            "Only after you give explicit permission in the app",
+            "revoke it at any time in Account → Privacy",
+            "只有在你于应用内明确授权后",
+            "随时在「账户」→「隐私」中撤回授权",
+        )
+        for phrase in required:
+            for page in (PRIVACY_RENDERED, privacy_page_html(), _ts_template("PRIVACY_POLICY")):
+                self.assertIn(phrase, page)
 
 
 class AccountLogCopyTests(unittest.TestCase):
