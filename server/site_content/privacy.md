@@ -6,8 +6,6 @@ Last updated: 2026-12-09
 
 **AI reports and Analyze Q&A.** In the app, recordings stay on your iPhone and the audio is never uploaded: speech transcription and translation run on the device. Only after you give explicit permission in the app, and only when you use AI reports, Live Analyze Q&A or optional Web Search, we send the text transcript, the questions you enter and your meeting notes to our AI language model provider — Ollama API, a cloud AI service operated by Ollama — solely to write the report, answer your questions and run a search you asked for. That processing happens outside your region, so the text is a cross-border transfer for that purpose only. Our servers do not keep that transcript or the report: the result is returned to the app and stays on your iPhone. You can decline that permission, or revoke it at any time in Account → Privacy, and keep using local recording, transcription and translation.
 
-**Web workspace at nodpilot.com.** A browser cannot transcribe on your device, so the web workspace sends what you record or type there to Ollama API to be transcribed, summarised, translated and answered. It reaches the same cloud AI service the app uses, and only when you start that work.
-
 **Optional iCloud sync.** iCloud sync is off by default for every account. If you turn it on in Account settings, the app syncs your text transcripts and AI reports only, and only through your personal Apple iCloud Private Database. Audio recordings are never synced. The data lives in your own iCloud account, and deleting your NodPilot account also deletes the synced iCloud data.
 
 **Account, daily free minutes and optional profile.** NodPilot gives you 120 free minutes every day. To run that limit, our servers keep your account details and usage counters — recording length, a recording identifier, and report counts — with no meeting content. You may also add a name, phone number, age and gender to your profile; all four fields are optional, none is required to use the app, and they are shown back to you in the app only. They are never sent to the AI providers we use and never used for advertising. A phone number is checked for format only: we do not send an SMS, do not verify it and do not use it to sign in.
@@ -38,8 +36,6 @@ Each provider handles data under its own terms, and we send only what the featur
 **NodPilot 2.0 iPhone 与 Apple Watch 版（iOS 26 或更高版本）。** 录音只保存在你的 iPhone 上，不会上传。语音在你的 iPhone 本机转写，翻译同样在本机完成（需要 iOS 26 或更高版本）。你在 Apple Watch 上的录音，通过 Apple 的手表连接直接从 Apple Watch 传到你的 iPhone，不经过我们的服务器。
 
 **AI 报告与「分析」问答。** 在应用内，录音只保存在你的 iPhone 上，音频绝不上传：语音转写和翻译都在本机完成。只有在你于应用内明确授权后、并且只有你使用 AI 报告、「分析」实时问答或可选的联网搜索时，我们才会把文字转写、你输入的问题和会议笔记发送给我们的 AI 语言模型服务商——Ollama API，即由 Ollama 运营的云端 AI 服务——仅用于撰写报告、回答你的问题和执行你发起的搜索。处理地点不在你所在地区，因此文字会为这一目的跨境传输。我们的服务器不保存这些转写文字和报告：结果返回应用后保存在你的 iPhone 上。你可以拒绝这项授权，也可以随时在「账户」→「隐私」中撤回授权，并继续使用本机录音、转写和翻译。
-
-**网页版工作区（nodpilot.com）。** 浏览器无法在你本机完成转写，因此网页版工作区会把你录制或输入的内容发送给 Ollama API，用于转写、摘要、翻译和问答。它使用的是与应用相同的云端 AI 服务，并且只在你发起时才会发生。
 
 **可选的 iCloud 同步。** iCloud 同步对每个账号默认关闭。如果你在「账户」设置里打开它，应用只同步文字转写和 AI 报告，并且只通过你个人的 Apple iCloud 私有数据库进行。录音从不同步。这些数据存放在你自己的 iCloud 账号里；删除 NodPilot 账号时，已同步的 iCloud 数据也会一并删除。
 
