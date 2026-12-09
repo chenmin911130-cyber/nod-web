@@ -369,6 +369,40 @@ class OllamaWebToolsTests(unittest.TestCase):
         self.assertNotIn("say you cannot check live sources", sys_msg)
         self.assertIn("Live web search is enabled", sys_msg)
 
+    def test_native_ios_no_server_history_fails_closed_to_ollama_only(self):
+        events: list[dict] = []
+        from server.app import Pipeline
+
+        pipe = Pipeline.__new__(Pipeline)
+        pipe.cfg = {"llm": {"provider": "deepseek", "model": "deepseek-flash", "max_tokens": 80}}
+        pipe.emit = events.append
+        pipe._provider = "deepseek"
+        pipe._model = "deepseek-flash"
+        pipe.client = mock.Mock()
+        pipe._keys = {"DEEPSEEK_API_KEY": "unit-test-key"}
+        pipe._think_llm = (pipe.client, "deepseek-v4-flash")
+        pipe._qa_history = []
+        pipe._last_answer = ""
+        pipe._cancel = __import__("threading").Event()
+        pipe._gen_seq = 0
+        pipe.user_id = None
+        pipe.usage_session_id = "sess-ios"
+        pipe._heard_lang = None
+        pipe.think_client = None
+        pipe._no_server_history = True
+
+        captured: dict = {}
+
+        def fake_ollama(**kw):
+            captured.update(kw)
+            return iter([_chunk("Ollama only answer")])
+
+        with mock.patch("server.app.chat_completions_with_ollama_fallback", side_effect=fake_ollama):
+            pipe.process_text("Explain last point", "listen_ask", web_search=False)
+
+        self.assertIsNone(captured.get("fallback"))
+        pipe.client.chat.completions.create.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

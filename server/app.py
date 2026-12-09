@@ -2134,6 +2134,11 @@ class Pipeline:
                     _close_llm_stream(stream)
                 continue
 
+            # Apple 5.1.2(i): native iOS 2.0 sessions disclose Ollama API only — fail
+            # closed instead of silently forwarding transcripts to DeepSeek direct API.
+            if getattr(self, "_no_server_history", False):
+                break
+
             # DeepSeek leg: its own wall-clock budget, independent of the 10 s
             # Ollama deadline, so a valid stream is never cut by that deadline.
             deepseek_tried = True
@@ -2421,6 +2426,10 @@ class Pipeline:
                         if use_web_tools
                         else kwargs
                     )
+                    # Apple 5.1.2(i): native iOS 2.0 sessions (`_no_server_history=True`)
+                    # disclose Ollama API only, so fail closed instead of falling back
+                    # to an undisclosed third-party API.
+                    ollama_only = bool(getattr(self, "_no_server_history", False))
                     stream = chat_completions_with_ollama_fallback(
                         kwargs=ollama_kwargs,
                         ollama_timeout=(
@@ -2428,7 +2437,11 @@ class Pipeline:
                             if mode == "translate"
                             else OLLAMA_STREAM_DEFAULT_READ_S
                         ),
-                        fallback=lambda: answer_client.chat.completions.create(**kwargs),
+                        fallback=(
+                            None
+                            if ollama_only
+                            else (lambda: answer_client.chat.completions.create(**kwargs))
+                        ),
                     )
                 with self._stream_lock():
                     self._stream = stream
