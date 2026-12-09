@@ -1799,7 +1799,14 @@ class Pipeline:
         last["content"] = parts
         return [*messages[:-1], last]
 
-    def _build_messages(self, question: str, mode: str = "auto", *, evidence: str = "") -> list[dict]:
+    def _build_messages(
+        self,
+        question: str,
+        mode: str = "auto",
+        *,
+        evidence: str = "",
+        web_search: bool = False,
+    ) -> list[dict]:
         bilingual = self._bilingual_from_tag(question)
         out_lang = self._out_lang_from_tag(question)
         out_rule = self._output_lang_rule(out_lang, bilingual)
@@ -1858,8 +1865,12 @@ class Pipeline:
                         "Answer their question clearly and briefly.\n"
                         "Use the transcript when it helps. If it is empty or silent on the topic, say so, then answer from general knowledge if the question allows it.\n"
                         "Do not invent quotes, names, numbers, or decisions that were not said.\n"
-                        "If the question needs current information beyond the transcript, say you cannot check live sources, then answer what you can.\n"
-                        "4-10 short sentences or bullets. No preamble.\n"
+                        + (
+                            "Live web search is enabled: use fresh web search results for current facts (weather, news, prices, dates) and cite the source name or URL in plain text.\n"
+                            if web_search
+                            else "If the question needs current information beyond the transcript, say you cannot check live sources, then answer what you can.\n"
+                        )
+                        + "4-10 short sentences or bullets. No preamble.\n"
                         + PLAIN_TEXT_OUTPUT_RULE
                         + out_rule
                     ),
@@ -2333,7 +2344,15 @@ class Pipeline:
                 qid, seq, think_decision, think_outcome.status, len(think_outcome.results),
                 int((time.time() - started_lookup) * 1000), think_outcome.error or "-",
             )
-        messages = self._with_images(self._build_messages(t, mode, evidence=evidence), images)
+        use_web_tools = mode in OLLAMA_WEB_TOOL_MODES and (
+            bool(web_search)
+            if web_search is not None
+            else mode in OLLAMA_WEB_TOOL_DEFAULT_MODES
+        )
+        messages = self._with_images(
+            self._build_messages(t, mode, evidence=evidence, web_search=use_web_tools),
+            images,
+        )
         # #182: a Think answer is pinned to DeepSeek direct; every other answer keeps
         # the session's own provider/model.
         answer_client, model, think_pinned = self._answer_target(think=think, images=images)
@@ -2391,19 +2410,19 @@ class Pipeline:
                 else:
                     # Ollama first, DeepSeek (session client) before the first token.
                     # Web search for Q&A text only — never translation, notes or
-                    # image questions. Explicit `web_search` overrides mode defaults;
-                    # otherwise `listen_ask` stays direct-stream for low latency.
-                    use_web_tools = mode in OLLAMA_WEB_TOOL_MODES and (
-                        bool(web_search)
-                        if web_search is not None
-                        else mode in OLLAMA_WEB_TOOL_DEFAULT_MODES
+                    # image questions. Explicit `web_search=True` forces a live
+                    # web_search call with today's UTC date and cited results.
+                    ollama_kwargs = (
+                        {
+                            **kwargs,
+                            "ollama_web_tools": True,
+                            **({"ollama_web_tools_force": True} if web_search is True else {}),
+                        }
+                        if use_web_tools
+                        else kwargs
                     )
                     stream = chat_completions_with_ollama_fallback(
-                        kwargs=(
-                            {**kwargs, "ollama_web_tools": True}
-                            if use_web_tools
-                            else kwargs
-                        ),
+                        kwargs=ollama_kwargs,
                         ollama_timeout=(
                             OLLAMA_STREAM_TRANSLATE_READ_S
                             if mode == "translate"

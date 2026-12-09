@@ -5,10 +5,12 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import socket
 import threading
 import time
 from contextlib import contextmanager
+from datetime import datetime, timezone
 from types import SimpleNamespace
 from typing import Any, Callable, Iterator
 
@@ -60,8 +62,17 @@ OLLAMA_WEB_TOOL_DEFAULT_MODES = frozenset({"ask", "file_ask"})
 
 OLLAMA_WEB_TOOLS_SYSTEM_HINT = (
     "Web search policy: call web_search ONLY when the question needs current or latest "
-    "information (news, live prices, events after your knowledge cutoff). Answer ordinary "
-    "factual questions from your knowledge without searching."
+    "information (news, live prices, weather, events after your knowledge cutoff). Answer ordinary "
+    "factual questions from your knowledge without searching. When you use web_search results, "
+    "cite the source name or URL in plain text (no markdown links)."
+)
+
+OLLAMA_WEB_TOOLS_FORCED_HINT = (
+    "The user explicitly enabled live Web Search. You MUST call web_search right now with a "
+    "fresh, specific query (including today's date or year when relevant) to fetch live results, "
+    "even if the question is unrelated to any meeting transcript. Ground your answer in the fresh "
+    "web results and cite the sources (site name or URL in plain text, no markdown links). "
+    "Never claim you cannot access live or current information."
 )
 
 OLLAMA_WEB_TOOL_DEFINITIONS: list[dict[str, Any]] = [
@@ -114,7 +125,7 @@ def _strip_for_ollama(kwargs: dict[str, Any]) -> dict[str, Any]:
     out = {
         k: v
         for k, v in kwargs.items()
-        if k not in ("extra_body", "reasoning_effort", "ollama_web_tools")
+        if k not in ("extra_body", "reasoning_effort", "ollama_web_tools", "ollama_web_tools_force")
     }
     out["model"] = ollama_model()
     # deepseek-v4.1-flash ignores thinking:{type:disabled}; this is what turns it off.
@@ -632,30 +643,73 @@ def _ollama_chat_once(payload: dict[str, Any], ollama_timeout: float) -> dict[st
     return body
 
 
-def _inject_web_tools_system_hint(messages: list[Any]) -> None:
+def _today_utc_str() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%d")
+
+
+def _extract_search_query_from_messages(messages: list[Any]) -> str:
+    """Extract the user's actual question from wrapped Analyze/Ask prompts."""
+    text = ""
+    for msg in reversed(messages):
+        if isinstance(msg, dict) and str(msg.get("role") or "") == "user":
+            content = msg.get("content")
+            if isinstance(content, str) and content.strip():
+                text = content.strip()
+                break
+    if not text:
+        return ""
+    m = re.search(r"(?:^|\n)Question:\s*(.+?)(?:\n\nAnswer language:|\n\nAnswer:|\Z)", text, re.S)
+    if m:
+        text = m.group(1).strip()
+    else:
+        m = re.search(r"(?:^|\n)Listener question:\s*(.+?)(?:\nTranscript|\Z)", text, re.S)
+        if m:
+            text = m.group(1).strip()
+    text = re.sub(r"\s+", " ", text).strip()
+    return text[:220]
+
+
+def _inject_web_tools_system_hint(
+    messages: list[Any], *, force: bool = False, today: str | None = None
+) -> None:
+    date_str = today or _today_utc_str()
+    hint = (
+        f"Current date (UTC): {date_str}.\n"
+        + (OLLAMA_WEB_TOOLS_FORCED_HINT if force else OLLAMA_WEB_TOOLS_SYSTEM_HINT)
+    )
     if not messages:
-        messages.insert(0, {"role": "system", "content": OLLAMA_WEB_TOOLS_SYSTEM_HINT})
+        messages.insert(0, {"role": "system", "content": hint})
         return
     first = messages[0]
     if isinstance(first, dict) and str(first.get("role") or "") == "system":
+        first = dict(first)
+        messages[0] = first
         content = str(first.get("content") or "").strip()
-        if OLLAMA_WEB_TOOLS_SYSTEM_HINT not in content:
-            first["content"] = (content + "\n\n" + OLLAMA_WEB_TOOLS_SYSTEM_HINT).strip()
+        if hint not in content:
+            first["content"] = (content + "\n\n" + hint).strip()
     else:
-        messages.insert(0, {"role": "system", "content": OLLAMA_WEB_TOOLS_SYSTEM_HINT})
+        messages.insert(0, {"role": "system", "content": hint})
 
 
 def _ollama_web_tool_phase(
-    payload: dict[str, Any], ollama_timeout: float
+    payload: dict[str, Any], ollama_timeout: float, *, force: bool = False
 ) -> tuple[list[Any], dict[str, Any] | None, tuple[int, int] | None]:
     """At most one web_search round.
 
-    Returns ``(messages, body, usage)`` where ``body`` is set when the model answered
-    without tools, and ``usage`` sums every tool-round call that reported tokens.
+    When ``force`` is True (user explicitly toggled Web Search on), guarantees a
+    fresh live ``web_search`` call with today's UTC date — falling back to a direct
+    server-side ``web_search`` execution if the model skipped the tool call.
     """
-    messages: list[Any] = list(payload.get("messages") or [])
-    _inject_web_tools_system_hint(messages)
-    base_payload = {k: v for k, v in payload.items() if k not in ("messages", "stream")}
+    today = _today_utc_str()
+    messages: list[Any] = [
+        dict(m) if isinstance(m, dict) else m for m in (payload.get("messages") or [])
+    ]
+    _inject_web_tools_system_hint(messages, force=force, today=today)
+    base_payload = {
+        k: v
+        for k, v in payload.items()
+        if k not in ("messages", "stream", "ollama_web_tools", "ollama_web_tools_force")
+    }
     base_payload["stream"] = False
     base_payload["tools"] = OLLAMA_WEB_TOOL_DEFINITIONS
 
@@ -691,6 +745,27 @@ def _ollama_web_tool_phase(
             )
         usage = (total_in, total_out) if saw_usage else None
         return messages, None, usage
+    if force:
+        fallback_q = _extract_search_query_from_messages(messages)
+        if fallback_q:
+            q_with_date = fallback_q if today[:4] in fallback_q else f"{fallback_q} {today}"
+            result = _execute_web_tool(
+                "web_search",
+                json.dumps({"query": q_with_date, "max_results": 5}),
+            )
+            messages.append(
+                {
+                    "role": "system",
+                    "content": (
+                        f"Fresh live web search results fetched on {today} (UTC) for "
+                        f"'{q_with_date}':\n{result}\n\n"
+                        "Answer the user's question directly using these fresh results and "
+                        "cite the source names or URLs in plain text."
+                    ),
+                }
+            )
+            usage = (total_in, total_out) if saw_usage else None
+            return messages, None, usage
     usage = (total_in, total_out) if saw_usage else None
     if _completion_text(_parse_completion_body(body)):
         return messages, body, usage
@@ -799,9 +874,11 @@ def _ollama_open_sse_stream(
     return client, res, _iter()
 
 
-def _ollama_chat_with_web_tools(payload: dict[str, Any], ollama_timeout: float) -> Any:
-    """Non-stream chat: one optional web_search round, then a final completion."""
-    messages, early, _tool_usage = _ollama_web_tool_phase(payload, ollama_timeout)
+def _ollama_chat_with_web_tools(
+    payload: dict[str, Any], ollama_timeout: float, *, force: bool = False
+) -> Any:
+    """Non-stream chat: one optional (or forced) web_search round, then a final completion."""
+    messages, early, _tool_usage = _ollama_web_tool_phase(payload, ollama_timeout, force=force)
     if early is not None:
         parsed = _parse_completion_body(early)
         if _completion_text(parsed):
@@ -889,11 +966,14 @@ class _OllamaWebToolsStream:
         ollama_timeout: float,
         fallback: Callable[[], Any] | None,
         total_budget_s: float | None = None,
+        *,
+        force_web_search: bool = False,
     ):
         self._payload = payload
         self._ollama_timeout = ollama_timeout
         self._fallback = fallback
         self._total_budget_s = total_budget_s
+        self._force_web_search = force_web_search
         self._started = False
         self._using_fallback = False
         self._saw_content = False
@@ -914,7 +994,7 @@ class _OllamaWebToolsStream:
         self._started = True
         try:
             messages, early, usage = _ollama_web_tool_phase(
-                self._payload, self._ollama_timeout
+                self._payload, self._ollama_timeout, force=self._force_web_search
             )
             if early is not None:
                 # This non-stream reply is the answer itself; its own usage chunk
@@ -1329,15 +1409,22 @@ def chat_completions_with_ollama_fallback(
         return fallback()
     stream = bool(kwargs.get("stream"))
     enable_web_tools = bool(kwargs.get("ollama_web_tools"))
+    force_web_tools = bool(kwargs.get("ollama_web_tools_force"))
     payload = _strip_for_ollama(kwargs)
     if stream:
         if enable_web_tools:
-            return _OllamaWebToolsStream(payload, ollama_timeout, fallback, total_budget_s)
+            return _OllamaWebToolsStream(
+                payload,
+                ollama_timeout,
+                fallback,
+                total_budget_s,
+                force_web_search=force_web_tools,
+            )
         return _OllamaOrFallbackStream(payload, ollama_timeout, fallback, total_budget_s)
     t0 = time.monotonic()
     try:
         if enable_web_tools:
-            result = _ollama_chat_with_web_tools(payload, ollama_timeout)
+            result = _ollama_chat_with_web_tools(payload, ollama_timeout, force=force_web_tools)
         else:
             result = _ollama_chat_complete(payload, ollama_timeout)
         _log.info(

@@ -292,6 +292,83 @@ class OllamaWebToolsTests(unittest.TestCase):
         usage = out[0].usage
         self.assertEqual((usage.prompt_tokens, usage.completion_tokens), (5, 6))
 
+    def test_forced_web_search_executes_live_search_even_when_model_skips_tool_call(self):
+        no_tool_reply = {
+            "choices": [{"message": {"role": "assistant", "content": "I cannot check live weather."}}],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 6},
+        }
+        payload = {
+            "messages": [
+                {"role": "system", "content": "You are a helpful assistant."},
+                {
+                    "role": "user",
+                    "content": "Recent meeting transcript:\nHello\n\nQuestion: Auckland weather today",
+                },
+            ]
+        }
+        with mock.patch("server.ollama_llm._ollama_chat_once", return_value=no_tool_reply) as chat_once, \
+             mock.patch("server.ollama_llm._execute_web_tool", return_value='{"results":[{"title":"MetService","url":"https://metservice.com","content":"Auckland 21C sunny"}]}') as exec_tool, \
+             mock.patch("server.ollama_llm._today_utc_str", return_value="2026-12-09"):
+            messages, early, usage = ollama_llm._ollama_web_tool_phase(payload, 5.0, force=True)
+
+        self.assertIsNone(early)
+        self.assertEqual(usage, (10, 6))
+        chat_once.assert_called_once()
+        # System prompt includes today's UTC date and forced hint
+        sys_prompt = chat_once.call_args.args[0]["messages"][0]["content"]
+        self.assertIn("2026-12-09", sys_prompt)
+        self.assertIn("MUST call web_search", sys_prompt)
+        # Guaranteed server-side fallback web_search executed with extracted clean query + date
+        exec_tool.assert_called_once()
+        tool_name, raw_args = exec_tool.call_args.args
+        self.assertEqual(tool_name, "web_search")
+        parsed_args = json.loads(raw_args)
+        self.assertIn("Auckland weather today", parsed_args["query"])
+        self.assertIn("2026-12-09", parsed_args["query"])
+        self.assertEqual(parsed_args["max_results"], 5)
+        self.assertTrue(any("MetService" in str(m.get("content", "")) for m in messages))
+
+    def test_listen_ask_with_web_search_true_removes_refusal_rule_and_sets_force_flag(self):
+        events: list[dict] = []
+        from server.app import Pipeline
+
+        pipe = Pipeline.__new__(Pipeline)
+        pipe.cfg = {"llm": {"provider": "deepseek", "model": "deepseek-flash", "max_tokens": 80}}
+        pipe.emit = events.append
+        pipe._provider = "deepseek"
+        pipe._model = "deepseek-flash"
+        pipe.client = mock.Mock()
+        pipe._keys = {"DEEPSEEK_API_KEY": "unit-test-key"}
+        pipe._think_llm = (pipe.client, "deepseek-v4-flash")
+        pipe._qa_history = []
+        pipe._last_answer = ""
+        pipe._cancel = __import__("threading").Event()
+        pipe._gen_seq = 0
+        pipe.user_id = None
+        pipe.usage_session_id = "sess-test"
+        pipe._heard_lang = None
+        pipe.think_client = None
+
+        captured: dict = {}
+
+        def fake_ollama(**kw):
+            captured.update(kw)
+            return iter([_chunk("Sunny 21C (metservice.com)")])
+
+        with mock.patch("server.app.chat_completions_with_ollama_fallback", side_effect=fake_ollama):
+            pipe.process_text(
+                "Recent meeting transcript:\nHi\n\nQuestion: Auckland weather today",
+                "listen_ask",
+                web_search=True,
+            )
+
+        kw = captured["kwargs"]
+        self.assertTrue(kw.get("ollama_web_tools"))
+        self.assertTrue(kw.get("ollama_web_tools_force"))
+        sys_msg = kw["messages"][0]["content"]
+        self.assertNotIn("say you cannot check live sources", sys_msg)
+        self.assertIn("Live web search is enabled", sys_msg)
+
 
 if __name__ == "__main__":
     unittest.main()
