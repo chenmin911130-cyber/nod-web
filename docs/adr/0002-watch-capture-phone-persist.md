@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted. Implemented with issue #181.
+Superseded by [0003](0003-watch-chunked-files.md) for the Watch side. Implemented with issue #181.
 
 ## Context
 
