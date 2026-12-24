@@ -52,14 +52,65 @@ class ClerkCustomDomainTests(unittest.TestCase):
             clerk_js_source_url("ui-common_clerk.browser_0cc2cc_5.127.2.js"),
             "https://clerk.nodpilot.com/npm/@clerk/clerk-js@5/dist/ui-common_clerk.browser_0cc2cc_5.127.2.js",
         )
+        self.assertEqual(
+            clerk_js_source_url("subscriptionDetails_clerk.browser_7f6f7c_5.128.3.js"),
+            "https://clerk.nodpilot.com/npm/@clerk/clerk-js@5/dist/subscriptionDetails_clerk.browser_7f6f7c_5.128.3.js",
+        )
+        self.assertEqual(clerk_js_source_url("../clerk.browser.js"), "")
+        self.assertEqual(clerk_js_source_url("clerk.browser.js.map"), "")
 
     def test_clerk_js_filename_allowlist(self):
         self.assertTrue(clerk_js_filename_allowed("clerk.browser.js"))
         self.assertTrue(clerk_js_filename_allowed("framework_clerk.browser_0cc2cc_5.127.2.js"))
         self.assertTrue(clerk_js_filename_allowed("ui-common_clerk.browser_0cc2cc_5.127.2.js"))
+        self.assertTrue(clerk_js_filename_allowed("revoke-api-key-modal_clerk.browser_7f6f7c_5.128.3.js"))
+        self.assertTrue(clerk_js_filename_allowed("6965_clerk.browser_7f6f7c_5.128.3.js"))
         self.assertFalse(clerk_js_filename_allowed("../clerk.browser.js"))
         self.assertFalse(clerk_js_filename_allowed("evil.js"))
         self.assertFalse(clerk_js_filename_allowed("framework_clerk.browser_0cc2cc_5.127.2.js/../x"))
+
+    def test_clerk_js_filename_allows_camelcase_chunks(self):
+        # Live clerk.browser.js 5.128.3 webpack map (i.u) uses these prefixes.
+        prefixes = (
+            "planDetails",
+            "cookieSuffix",
+            "taskResetPassword",
+            "pricingTable",
+            "keylessPrompt",
+            "apiKeys",
+            "subscriptionDetails",
+            "enableOrganizationsPrompt",
+            "taskChooseOrganization",
+            "oauthConsent",
+            "sessionTasks",
+            "taskSetupMFA",
+        )
+        for prefix in prefixes:
+            name = f"{prefix}_clerk.browser_7f6f7c_5.128.3.js"
+            self.assertTrue(clerk_js_filename_allowed(name), name)
+
+    def test_clerk_js_filename_rejects_illegal_names(self):
+        rejected = (
+            "",
+            "../clerk.browser.js",
+            "..\\clerk.browser.js",
+            "..%2fclerk.browser.js",
+            "%2e%2e%2fclerk.browser.js",
+            "foo/bar_clerk.browser_0cc2cc_5.127.2.js",
+            "foo\\bar_clerk.browser_0cc2cc_5.127.2.js",
+            "framework_clerk.browser_0cc2cc_5.127.2.js/../x",
+            "evil.js",
+            "clerk.browser.js.map",
+            "subscriptionDetails_clerk.browser_7f6f7c_5.128.3.js.map",
+            "framework_clerk.browser_0cc2cc_5.127.2.css",
+            "framework_clerk.browser_0cc2cc_5.127.2.mjs",
+            "framework_clerk.browser_0cc2cc_5.127.2.js.exe",
+            "subscriptionDetails_clerk.browser_7F6F7C_5.128.3.js",
+            " subscriptionDetails_clerk.browser_7f6f7c_5.128.3.js",
+            "subscriptionDetails_clerk.browser_7f6f7c_5.128.3.JS",
+        )
+        for name in rejected:
+            self.assertFalse(clerk_js_filename_allowed(name), name)
 
 
 class ClerkJsProxyTests(unittest.TestCase):
@@ -83,6 +134,30 @@ class ClerkJsProxyTests(unittest.TestCase):
             load_clerk_js_asset("not-clerk.js")
         self.assertEqual(raised.exception.status_code, 404)
 
+    def test_rejects_map_and_traversal_before_fetch(self):
+        with mock.patch("server.clerk_auth.httpx.get") as get:
+            for name in (
+                "clerk.browser.js.map",
+                "../clerk.browser.js",
+                "%2e%2e%2fclerk.browser.js",
+                "foo\\bar_clerk.browser_7f6f7c_5.128.3.js",
+            ):
+                with self.assertRaises(HTTPException) as raised:
+                    load_clerk_js_asset(name)
+                self.assertEqual(raised.exception.status_code, 404, name)
+        get.assert_not_called()
+
+    def test_loads_camelcase_clerk_js_chunk(self):
+        name = "subscriptionDetails_clerk.browser_7f6f7c_5.128.3.js"
+        body = b"!" + (b"chunk" * 20)
+        fake = mock.Mock(status_code=200, content=body, headers={"content-type": "application/javascript"})
+        with mock.patch("server.clerk_auth.httpx.get", return_value=fake) as get:
+            got, media = load_clerk_js_asset(name)
+        self.assertEqual(got, body)
+        self.assertEqual(media, "application/javascript")
+        self.assertEqual(get.call_count, 1)
+        self.assertIn(name, get.call_args.args[0])
+
     def test_caches_javascript(self):
         body = b"!" + (b"clerk" * 3000)
         fake = mock.Mock(status_code=200, content=body, headers={"content-type": "application/javascript"})
@@ -93,6 +168,36 @@ class ClerkJsProxyTests(unittest.TestCase):
         self.assertEqual(second, body)
         self.assertEqual(media, "application/javascript")
         self.assertEqual(get.call_count, 1)
+
+    def test_http_serves_camelcase_chunk(self):
+        from starlette.testclient import TestClient
+
+        from server.app import app
+
+        name = "subscriptionDetails_clerk.browser_7f6f7c_5.128.3.js"
+        body = b"!" + (b"chunk" * 20)
+        fake = mock.Mock(status_code=200, content=body, headers={"content-type": "application/javascript"})
+        with mock.patch("server.clerk_auth.httpx.get", return_value=fake):
+            res = TestClient(app).get(f"/clerk-js/{name}")
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.content, body)
+
+    def test_http_rejects_map_and_encoded_traversal(self):
+        from starlette.testclient import TestClient
+
+        from server.app import app
+
+        client = TestClient(app)
+        map_res = client.get("/clerk-js/subscriptionDetails_clerk.browser_7f6f7c_5.128.3.js.map")
+        self.assertEqual(map_res.status_code, 404)
+        self.assertEqual(map_res.json(), {"detail": "Not found"})
+        for path in (
+            "/clerk-js/clerk.browser.js.map",
+            "/clerk-js/..%2fclerk.browser.js",
+            "/clerk-js/%2e%2e%2fclerk.browser.js",
+        ):
+            res = client.get(path)
+            self.assertEqual(res.status_code, 404, path)
 
 
 class ClerkAzpTests(unittest.TestCase):
