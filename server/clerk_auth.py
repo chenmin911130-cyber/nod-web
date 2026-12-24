@@ -76,8 +76,9 @@ CLERK_JS_DIR = "/clerk-js"
 CLERK_JS_MIN_BYTES = 10_000
 CLERK_JS_TTL_S = 3600
 # webpack names: framework_clerk.browser_<6hex>_<semver>.js
+# and camelCase chunks: subscriptionDetails_clerk.browser_<6hex>_<semver>.js
 _CLERK_JS_FILE_RE = re.compile(
-    r"^(?:clerk\.browser\.js|[a-z0-9-]+_clerk\.browser_[a-f0-9]{6,16}_\d+\.\d+\.\d+\.js)$"
+    r"^(?:clerk\.browser\.js|[a-zA-Z0-9-]+_clerk\.browser_[a-f0-9]{6,16}_\d+\.\d+\.\d+\.js)$"
 )
 _clerk_js_assets: dict[str, tuple[bytes, str, float]] = {}
 
