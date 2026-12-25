@@ -1,8 +1,24 @@
-# NOTE: the live trigger `nod-web-main` currently runs INLINE build steps, not this
-# file. Adding this file changes nothing until Aria points the trigger at it.
-# This pipeline builds -> pushes -> smokes a local container -> deploys with
-# --no-traffic -> only then shifts traffic (--to-latest). A failed smoke stops the
-# build before the service template or traffic is touched.
+# PROPOSAL ONLY: this file does nothing until Aria points the live trigger
+# `nod-web-main` at it. That trigger is still INLINE with an empty filename, so
+# merging this changes no build. When it is switched, this pipeline runs:
+#   build base -> psycopg2 layer -> push web:$SHORT_SHA -> smoke the image locally
+#   -> deploy with --no-traffic --tag=sha-$SHORT_SHA -> smoke the tagged revision.
+# The last step never moves traffic: after the 0% verify, a human cuts traffic.
+#
+# Tag vs image name: the Artifact Registry tag stays `web:$SHORT_SHA` (rollback
+# docs look that up). `sha-$SHORT_SHA` is the Cloud Run revision tag only, and it
+# needs the `sha-` prefix because RFC 1035 tags must start with a letter while
+# $SHORT_SHA usually starts with a digit.
+#
+# ALLOWED_HOSTS: the --no-traffic deploy *replaces* ALLOWED_HOSTS with the
+# production hosts plus this build's two tag hosts, so the revision smoke can
+# get past HostLock (a tag host is not on the production list). The next build
+# overwrites that value with its own tag hosts, so the list does not grow.
+#
+# Failure modes worth knowing (report them, do not fix them from this file):
+# reading `nod-origin-secret` needs secretmanager.secretAccessor and the deploy
+# needs run.developer for the Cloud Build service account; if either is missing
+# the build fails here and no traffic has moved.
 substitutions:
   _REGION: australia-southeast1
 
@@ -28,8 +44,9 @@ steps:
       - push
       - 'australia-southeast1-docker.pkg.dev/$PROJECT_ID/nod-web/web:$SHORT_SHA'
 
-  # Smoke the exact image locally, before it becomes the service template.
-  # No production secrets are passed in; /ws runs on 127.0.0.1 (local scope).
+  # Smoke the exact image locally, before it becomes the service template:
+  # /api/health, Pipeline client construction, and one /ws handshake that
+  # builds a Session (loopback => local scope, so no secrets are needed).
   - id: smoke-local-container
     name: gcr.io/cloud-builders/docker
     entrypoint: bash
@@ -45,8 +62,10 @@ steps:
         docker cp scripts/ws_smoke.py nod-web-smoke:/tmp/ws_smoke.py
         docker exec nod-web-smoke python /tmp/ws_smoke.py
 
+  # No traffic: the new revision is tagged and starts at 0%.
   - id: deploy-no-traffic
-    name: gcr.io/cloud-builders/gcloud
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk@sha256:a66a652919f6e62c81559502b5900e20db810a9e46da4f6ec5ca5890d6886120
+    entrypoint: gcloud
     args:
       - run
       - deploy
@@ -54,18 +73,68 @@ steps:
       - '--image=australia-southeast1-docker.pkg.dev/$PROJECT_ID/nod-web/web:$SHORT_SHA'
       - '--region=${_REGION}'
       - '--no-traffic'
-      - '--tag=$SHORT_SHA'
+      - '--tag=sha-$SHORT_SHA'
+      # Production hosts (all of them) + this build's two tag hosts. Replaced
+      # every build, never appended, so the allowlist stays bounded. The value
+      # holds commas, so the flag uses gcloud's ^@^ delimiter instead of ','.
+      - '--update-env-vars'
+      - '^@^ALLOWED_HOSTS=nodpilot.com,www.nodpilot.com,nod-web-625283447919.australia-southeast1.run.app,sha-$SHORT_SHA---nod-web-625283447919.australia-southeast1.run.app,sha-$SHORT_SHA---nod-web-q7sc7lh2na-ts.a.run.app'
 
-  # Only reached after the smoke passed. This also un-pins the current by-name pin.
-  - id: shift-traffic-to-latest
-    name: gcr.io/cloud-builders/gcloud
+  # Resolve the tagged revision's URL. Only revision names / tags / percents and
+  # the URL are printed; the full service description can hold secret env values
+  # and is written to a file that is read inside the container and then removed.
+  - id: resolve-tag-url
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk@sha256:a66a652919f6e62c81559502b5900e20db810a9e46da4f6ec5ca5890d6886120
+    entrypoint: bash
+    env:
+      - 'SMOKE_DIR=/workspace/.revision-smoke'
     args:
-      - run
-      - services
-      - update-traffic
-      - nod-web
-      - '--to-latest'
-      - '--region=${_REGION}'
+      - -ceu
+      - |
+        mkdir -p "$$SMOKE_DIR"
+        gcloud run services describe nod-web --region '${_REGION}' --format=json \
+          > "$$SMOKE_DIR/service.json"
+        TAG_URL=$$(gcloud run services describe nod-web --region '${_REGION}' \
+          --format="value(status.traffic[?tag='sha-$SHORT_SHA'].url)")
+        if [ -z "$$TAG_URL" ]; then
+          SERVICE_URL=$$(gcloud run services describe nod-web --region '${_REGION}' \
+            --format='value(status.url)')
+          TAG_URL="$${SERVICE_URL%%://*}://sha-$SHORT_SHA---$${SERVICE_URL#*://}"
+        fi
+        TAG_URL=$${TAG_URL%/}
+        case "$$TAG_URL" in
+          https://sha-$SHORT_SHA---*.run.app) ;;
+          *) echo "unexpected tag url: $$TAG_URL" >&2; exit 1 ;;
+        esac
+        printf '%s\n' "$$TAG_URL" > "$$SMOKE_DIR/tag-url.txt"
+        echo "tag url: $$TAG_URL"
+
+  # Last step. Asserts the tagged revision is still at 0% traffic, then drives the
+  # tag URL with the header Cloudflare would send. It never calls
+  # update-traffic / --to-latest: cutting traffic stays a manual, verified step.
+  - id: smoke-tagged-revision
+    name: gcr.io/cloud-builders/docker
+    entrypoint: bash
+    secretEnv: ['ORIGIN_SECRET']
+    env:
+      - 'SMOKE_DIR=/workspace/.revision-smoke'
+      - 'IMAGE=australia-southeast1-docker.pkg.dev/$PROJECT_ID/nod-web/web:$SHORT_SHA'
+    args:
+      - -ceu
+      - |
+        read -r WS_URL < "$$SMOKE_DIR/tag-url.txt"
+        docker run --rm \
+          --volume /workspace:/workspace:ro \
+          --env WS_URL="$$WS_URL" \
+          --env SERVICE_JSON_PATH="$$SMOKE_DIR/service.json" \
+          --env ORIGIN_SECRET \
+          "$$IMAGE" python /workspace/scripts/revision_smoke.py
+        rm -rf "$$SMOKE_DIR"
+
+availableSecrets:
+  secretManager:
+    - versionName: projects/$PROJECT_ID/secrets/nod-origin-secret/versions/latest
+      env: ORIGIN_SECRET
 
 options:
   logging: CLOUD_LOGGING_ONLY
