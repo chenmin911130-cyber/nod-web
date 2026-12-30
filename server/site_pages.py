@@ -370,7 +370,6 @@ def _page(*, title: str, description: str, path: str, eyebrow: str, body: str) -
           {_nav_link("/", "Home", path)}
           {_nav_link("/support", "Support", path)}
           {_nav_link("/privacy", "Privacy", path)}
-          <a class="lang-pill" href="/zh">中文</a>
         </nav>
       </div>
     </header>
@@ -378,10 +377,6 @@ def _page(*, title: str, description: str, path: str, eyebrow: str, body: str) -
       <article class="site-card">
         <div class="nod-eyebrow-pill"><span class="dot"></span><span>{_escape(eyebrow)}</span></div>
         <h1>{_escape(title)}</h1>
-        <nav class="quick-jump">
-          <a href="#section-en">English</a>
-          <a href="#section-zh">中文</a>
-        </nav>
         {body}
       </article>
     </main>

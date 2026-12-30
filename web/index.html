@@ -11,6 +11,8 @@
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="NodPilot" />
+    <link rel="preload" href="/fonts/dm-serif-display-latin.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/fonts/instrument-sans-latin-var.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="icon" href="/favicon.svg?v=2" type="image/svg+xml" />
     <link rel="icon" href="/favicon-32.png?v=2" type="image/png" sizes="32x32" />
     <link rel="icon" href="/favicon-48.png?v=2" type="image/png" sizes="48x48" />
@@ -19,52 +21,44 @@
     <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=2" sizes="180x180" />
     <link rel="manifest" href="/site.webmanifest" />
     <link rel="canonical" href="https://nodpilot.com/" />
-    <link rel="alternate" hreflang="en" href="https://nodpilot.com/" />
-    <link rel="alternate" hreflang="zh-Hans" href="https://nodpilot.com/zh" />
-    <link rel="alternate" hreflang="x-default" href="https://nodpilot.com/" />
-    <title>NodPilot — AI Meeting Notes for iPhone &amp; Apple Watch</title>
+    <title>NodPilot: AI Meeting Notes — iPhone &amp; Apple Watch</title>
     <meta
       name="description"
-      content="Live on-device bilingual captions, Apple Watch recording, and instant AI meeting reports. Recordings stay on your iPhone and are never uploaded. 120 free minutes daily."
+      content="Record a meeting or lecture on iPhone or Apple Watch, follow live captions, get Reply ideas during the conversation, and read an automatic report when you stop. Requires iOS 26."
     />
     <meta property="og:type" content="website" />
     <meta property="og:url" content="https://nodpilot.com/" />
     <meta property="og:site_name" content="NodPilot" />
-    <meta property="og:title" content="NodPilot — AI Meeting Notes for iPhone &amp; Apple Watch" />
+    <meta property="og:title" content="NodPilot: AI Meeting Notes — iPhone &amp; Apple Watch" />
     <meta
       property="og:description"
-      content="Live on-device bilingual captions, Apple Watch recording, and instant AI meeting reports. Recordings stay on your iPhone and are never uploaded. 120 free minutes daily."
+      content="Record a meeting or lecture on iPhone or Apple Watch, follow live captions, get Reply ideas during the conversation, and read an automatic report when you stop. Requires iOS 26."
     />
     <meta property="og:image" content="https://nodpilot.com/og.png" />
     <meta property="og:image:width" content="1376" />
     <meta property="og:image:height" content="768" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="NodPilot — AI Meeting Notes for iPhone &amp; Apple Watch" />
+    <meta name="twitter:title" content="NodPilot: AI Meeting Notes — iPhone &amp; Apple Watch" />
     <meta
       name="twitter:description"
-      content="Live on-device bilingual captions, Apple Watch recording, and instant AI meeting reports. 120 free minutes daily."
+      content="Record a meeting or lecture on iPhone or Apple Watch, follow live captions, get Reply ideas during the conversation, and read an automatic report when you stop. Requires iOS 26."
     />
     <meta name="twitter:image" content="https://nodpilot.com/og.png" />
     <script type="application/ld+json">
       {
         "@context": "https://schema.org",
         "@type": "SoftwareApplication",
-        "name": "NodPilot",
+        "name": "NodPilot: AI Meeting Notes",
         "url": "https://nodpilot.com/",
         "image": "https://nodpilot.com/favicon-512.png",
         "applicationCategory": "BusinessApplication",
         "operatingSystem": "iOS 26+, watchOS",
-        "description": "Live on-device bilingual captions, Apple Watch recording, and instant AI meeting reports on iPhone. 120 free minutes daily.",
+        "downloadUrl": "https://apps.apple.com/app/id6811684789",
+        "description": "Record a meeting or lecture on iPhone or Apple Watch, follow live captions, get Reply ideas during the conversation, and read an automatic report when you stop.",
         "copyrightHolder": { "@type": "Person", "name": "Min Chen" },
         "copyrightYear": "2026",
         "author": { "@type": "Person", "name": "Min Chen" },
-        "creator": { "@type": "Person", "name": "Min Chen" },
-        "offers": {
-          "@type": "Offer",
-          "price": "0",
-          "priceCurrency": "USD",
-          "description": "120 free minutes daily"
-        }
+        "creator": { "@type": "Person", "name": "Min Chen" }
       }
     </script>
     <style>
@@ -73,7 +67,7 @@
         min-height: 100%;
         background: #0a0a0c;
         color: #f3f1ec;
-        font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", sans-serif;
+        font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
       }
       .boot-hero {
         box-sizing: border-box;
@@ -89,7 +83,7 @@
       }
       .boot-hero h1 {
         margin: 0.9rem 0 1.2rem;
-        font: 700 clamp(2.2rem, 4.4vw, 3.3rem)/1.16 -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", sans-serif;
+        font: 700 clamp(2.2rem, 4.4vw, 3.3rem)/1.16 Georgia, serif;
         letter-spacing: -0.025em;
       }
       .boot-hero p {
@@ -106,9 +100,9 @@
   <body>
     <div id="root">
       <div class="boot-hero">
-        <div class="eyebrow">IPHONE &amp; APPLE WATCH · IOS 26+</div>
-        <h1>Meetings into reports, right on your iPhone.</h1>
-        <p>Live on-device bilingual captions, Apple Watch recording, and instant AI meeting reports. Recordings stay on your iPhone and are never uploaded.</p>
+        <div class="eyebrow">IPHONE &amp; APPLE WATCH · REQUIRES IOS 26</div>
+        <h1>Meetings in. Reports out.</h1>
+        <p>NodPilot records your meeting or lecture, captions it live, and writes the report when you stop.</p>
       </div>
     </div>
     <script type="module" src="/src/site-main.tsx"></script>

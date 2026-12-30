@@ -264,7 +264,7 @@ class OtpApiTests(unittest.TestCase):
         self.assertEqual(res.status_code, 200)
         text = res.text
         self.assertRegex(text, r"<loc>https?://[^<]+/</loc>")
-        self.assertIn("/zh</loc>", text)
+        self.assertNotIn("/zh</loc>", text)
         self.assertIn("/privacy", text)
         self.assertIn("/support", text)
         self.assertIn("/terms", text)
@@ -277,9 +277,12 @@ class OtpApiTests(unittest.TestCase):
             res = self.client.get(closed, follow_redirects=False)
             self.assertEqual(res.status_code, 302, f"{closed} should redirect to /")
             self.assertEqual(res.headers.get("location"), "/")
-        for open_path in ("/", "/zh", "/privacy", "/support", "/terms", "/login?native_return=1", "/sso-callback"):
+        for open_path in ("/", "/privacy", "/support", "/terms", "/login?native_return=1", "/sso-callback"):
             res = self.client.get(open_path, follow_redirects=False)
             self.assertEqual(res.status_code, 200, f"{open_path} should stay 200")
+        zh = self.client.get("/zh", follow_redirects=False)
+        self.assertEqual(zh.status_code, 301, "/zh should redirect to the English homepage")
+        self.assertEqual(zh.headers.get("location"), "/")
 
 
 class PublicUserSignInTests(unittest.TestCase):

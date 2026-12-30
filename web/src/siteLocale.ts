@@ -1,5 +1,5 @@
-import type { Locale } from './landing/copy'
+export type Locale = 'en'
 
-export function localeFromSitePath(path: string): Locale {
-  return path === '/zh' || path.startsWith('/zh/') ? 'zh' : 'en'
+export function localeFromSitePath(_path: string): Locale {
+  return 'en'
 }

@@ -9112,7 +9112,6 @@ HTML_NO_CACHE = {
 
 SITE_SPA_PAGES = frozenset(
     {
-        "zh",
         "login",
         "signup",
         "sso-callback",
@@ -9159,7 +9158,7 @@ def spa_kind(full_path: str) -> str:
         return "api"
     if path == "app" or path.startswith("app/"):
         return "app"
-    if path in SITE_SPA_PAGES or path.startswith("zh/"):
+    if path in SITE_SPA_PAGES:
         return "site"
     return "unknown"
 
@@ -9247,13 +9246,23 @@ def _sitemap_loc(base: str, path: str) -> str:
 @app.get("/sitemap.xml")
 def sitemap():
     base = PUBLIC_URL.rstrip("/")
-    paths = ["/", "/zh", "/privacy", "/support", "/terms", "/consent"]
+    paths = ["/", "/privacy", "/support", "/terms", "/consent"]
     urls = []
     for path in paths:
         loc = _sitemap_loc(base, path)
         urls.append(f"  <url><loc>{loc}</loc><changefreq>weekly</changefreq></url>")
     body = '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' + "\n".join(urls) + "\n</urlset>\n"
     return Response(content=body, media_type="application/xml; charset=utf-8")
+
+
+@app.get("/zh")
+@app.get("/zh/")
+@app.get("/zh/{rest:path}")
+def redirect_zh(rest: str = ""):
+    sub = (rest or "").strip("/").split("/", 1)[0]
+    if sub in {"privacy", "support", "terms", "consent"}:
+        return RedirectResponse(url=f"/{sub}", status_code=301)
+    return RedirectResponse(url="/", status_code=301)
 
 
 @app.get("/privacy")
