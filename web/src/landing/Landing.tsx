@@ -392,7 +392,7 @@ export default function Landing() {
                   </svg>
                   Summarize
                 </h3>
-                <p className="body">Recaps what has been said so far.</p>
+                <p className="body">Recaps the last few minutes of the conversation. On the Analyze tab, tap Recent for the same summary.</p>
               </li>
             </ul>
           </div>
