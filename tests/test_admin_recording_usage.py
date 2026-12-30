@@ -46,6 +46,48 @@ def _today() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%d")
 
 
+def test_admin_limits_come_from_server_even_when_disabled(client, monkeypatch):
+    from server import meter
+
+    monkeypatch.setattr(meter, "DAILY_STT_SECONDS", 4500)
+    monkeypatch.setattr(meter, "QUOTA_DISABLED", True)
+    monkeypatch.setitem(meter.PLANS["pro"], "stt_seconds", 9000)
+    overview = client.get("/api/admin/overview", headers={"X-Admin-Token": TOKEN}).json()
+    assert overview["daily_stt_seconds"] == 4500
+    assert overview["plan_stt_seconds"] == {k: p["stt_seconds"] for k, p in meter.PLANS.items()}
+
+
+def test_admin_detail_and_quota_return_only_saved_session_metadata(client):
+    from server import meter
+    from server.db import UsageSession
+
+    uid, sid, expired = _uid(), _uid(), _uid()
+    _add_user(uid, f"{uid}@test.local")
+    with db_session() as db:
+        db.add(UsageSession(id=sid, user_id=uid, kept=True, stt_seconds=42))
+        db.add(UsageSession(id=_uid(), user_id=uid, kept=False))
+        db.add(UsageSession(id=_uid(), user_id=uid, kept=True, discarded_at=datetime.now(timezone.utc)))
+        db.add(UsageSession(id=expired, user_id=uid, kept=True,
+                            started_at=meter.history_retention_cutoff() - timedelta(days=1)))
+    meter.save_history(uid, sid, "transcript", "private transcript")
+    headers = {"X-Admin-Token": TOKEN}
+    url = f"/api/admin/users/{uid}"
+    assert client.get(url).status_code == 401
+    with mock.patch("server.r2.delete_prefix") as delete:
+        for response in (client.get(url, headers=headers),
+                         client.patch(url + "/quota", headers=headers, json={"minutes": 0})):
+            assert response.status_code == 200
+            assert "private transcript" not in response.text
+            row, = response.json()["user"]["history"]
+            assert set(row) == {"id", "mode", "started_at", "stt_seconds", "cost_usd"}
+            assert row["id"] == sid and row["stt_seconds"] == 42
+        delete.assert_not_called()
+        assert response.json()["user"]["stt_limit_seconds"] == 0
+        app_row, = meter.list_history(uid)
+        assert app_row["items"][0]["text"] == "private transcript"
+        assert "private transcript" in app_row["copy_text"]
+
+
 def test_requires_admin_token(client):
     day = _today()
     assert client.get("/api/admin/recording-usage").status_code == 401
