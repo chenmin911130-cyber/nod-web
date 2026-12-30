@@ -50,7 +50,7 @@ function Shell({
         </div>
       </header>
       <div className="shell site-wrap">
-        <div className="site-card legal-card">
+        <div className="site-card legal-body">
           <div className="legal-head">
             <div className="nod-eyebrow-pill">
               <span className="dot" />
