@@ -1021,6 +1021,8 @@ def admin_overview() -> dict:
             "days": [{"day": d.day, "cost_usd": round(d.cost_usd, 4), "stt_seconds": round(d.stt_seconds, 1), "llm_tokens": d.llm_tokens} for d in days],
             "top_users": [{"user_id": uid, "cost_usd": round(float(cost or 0), 4)} for uid, cost in top],
             "global_daily_budget_usd": GLOBAL_DAILY_BUDGET_USD,
+            "daily_stt_seconds": DAILY_STT_SECONDS,
+            "plan_stt_seconds": {pid: plan["stt_seconds"] for pid, plan in PLANS.items()},
             "quota_disabled": QUOTA_DISABLED,
             **_live_counts(),
         }
@@ -1192,10 +1194,24 @@ def admin_user_detail(user_id: str) -> dict | None:
         if user is None or user.deleted_at is not None:
             return None
         usage = _user_usage_maps(db, [user.id]).get(user.id) or {}
+        # list_history purges old sessions and loads transcripts. Even title
+        # can be a transcript preview, so select only the display metadata.
+        s = UsageSession
+        saved = db.execute(
+            select(s.id, s.mode, s.started_at, s.stt_seconds, s.estimated_cost_usd)
+            .where(s.user_id == user.id, s.kept.is_(True), s.discarded_at.is_(None),
+                   s.started_at >= history_retention_cutoff())
+            .order_by(s.started_at.desc())
+            .limit(30)
+        ).all()
     return {
         **_public_admin_user(user, usage),
         "usage": usage_snapshot(user.id),
-        "history": list_history(user.id, 30),
+        "history": [
+            {"id": row.id, "mode": row.mode, "started_at": _iso_utc(row.started_at),
+             "stt_seconds": round(row.stt_seconds, 2), "cost_usd": round(row.estimated_cost_usd, 4)}
+            for row in saved
+        ],
     }
 
 
