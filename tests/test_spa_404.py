@@ -5,7 +5,7 @@ from server.app import WEB_DIST, spa_kind, static_media_type
 
 class SpaKindTests(unittest.TestCase):
     def test_known_marketing_pages_are_site(self):
-        for path in ("privacy", "/privacy", "support", "/support", "zh", "login", "terms", "zh/extra"):
+        for path in ("privacy", "/privacy", "support", "/support", "login", "terms"):
             self.assertEqual(spa_kind(path), "site", path)
 
     def test_workspace_is_app(self):
@@ -42,27 +42,15 @@ class LegalPageHttpTests(unittest.TestCase):
         self.assertEqual(res.status_code, 200)
         self.assertIn("text/html", res.headers["content-type"])
         body = res.text
-        self.assertIn(
-            "audio in Listen is sent to AssemblyAI for cloud transcription, "
-            "because Listen uses automatic language detection",
-            body,
-        )
-        self.assertIn("AssemblyAI", body)
-        self.assertIn("does not promise that audio or text is confined to the device", body)
-        self.assertIn("uses the microphone only after you tap Start", body)
-        self.assertIn("「听写」里没有语言选择", body)
-        self.assertIn("不承诺音频或文字只保留在设备上", body)
+        self.assertIn("Recordings stay on your iPhone and are never uploaded.", body)
+        self.assertIn("Ollama API", body)
         self.assertIn(
             "Our servers also keep operation logs that carry your account ID. "
             "We use them only to make the app work and to troubleshoot problems, "
             "never for advertising or tracking.",
             body,
         )
-        self.assertIn(
-            "我们的服务器还会保留带有你账号 ID 的运行/操作日志，仅用于让应用正常运行和排查问题，绝不用于广告或跟踪。",
-            body,
-        )
-        self.assertNotIn("Listen. Understand. Remember.", body)
+        self.assertNotIn("中文", body)
         self.assertNotIn("This page is not on Nodpilot.", body)
 
     def test_support_serves_the_faq_body(self):
@@ -70,12 +58,26 @@ class LegalPageHttpTests(unittest.TestCase):
         self.assertEqual(res.status_code, 200)
         self.assertIn("text/html", res.headers["content-type"])
         body = res.text
-        self.assertIn("What can I do with Nodpilot?", body)
-        self.assertIn("Nodpilot 能做什么？", body)
+        self.assertIn("What can I do with NodPilot?", body)
+        self.assertIn("Reply ideas", body)
         self.assertIn("hello@nodpilot.com", body)
         self.assertIn("How do I delete my account and data?", body)
-        self.assertIn("如何删除账号和数据", body)
-        self.assertNotIn("health-related", body)
+        self.assertNotIn("bilingual", body.lower())
+        self.assertNotIn("中文", body)
+        self.assertIn("/privacy", body)
+        self.assertNotIn("This page is not on Nodpilot.", body)
+
+    def test_support_serves_the_faq_body(self):
+        res = self.client.get("/support")
+        self.assertEqual(res.status_code, 200)
+        self.assertIn("text/html", res.headers["content-type"])
+        body = res.text
+        self.assertIn("What can I do with NodPilot?", body)
+        self.assertIn("Reply ideas", body)
+        self.assertIn("hello@nodpilot.com", body)
+        self.assertIn("How do I delete my account and data?", body)
+        self.assertNotIn("bilingual", body.lower())
+        self.assertNotIn("中文", body)
         self.assertIn("/privacy", body)
         self.assertNotIn("This page is not on Nodpilot.", body)
 

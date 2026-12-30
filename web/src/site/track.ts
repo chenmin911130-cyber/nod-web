@@ -97,7 +97,7 @@ export function applySeo(opts: {
       price: '0',
       priceCurrency: 'USD',
       category: 'free',
-      description: 'Free public testing',
+      description: 'Available on the App Store for iPhone and Apple Watch',
     },
   })
 }
